@@ -241,12 +241,12 @@ public class LobbyScreen extends JFrame {
         } else if (obj instanceof SketchMessage) {
             SketchMessage msg = (SketchMessage) obj;
             if ("GAME_START".equals(msg.getType())) {
+                running = false;
                 SwingUtilities.invokeLater(() -> {
                     dispose();
                     ClientEx gameScreen = new ClientEx(socket, out, in, myName);
                     gameScreen.handleGameStart(msg);
                     gameScreen.setVisible(true);
-                    running = false;
                 });
             }
         }
@@ -272,16 +272,15 @@ public class LobbyScreen extends JFrame {
 
     private void refreshLobby() {
         userListPanel.removeAll();
-        int guestCount = 0;
+        int totalCount = lastNames.size();
         int readyCount = 0;
         boolean me = false;
         for (int i = 0; i < lastNames.size(); i++) {
             String name = lastNames.get(i);
             boolean ready = lastReady.get(i);
             boolean host = name.equals(hostName);
-            if (!host) {
-                guestCount++;
-                if (ready) readyCount++;
+            if (ready) {
+                readyCount++;
             }
             if (name.equals(myName)) {
                 me = true;
@@ -300,8 +299,7 @@ public class LobbyScreen extends JFrame {
                                             : "출석 버튼을 누르면 수업을 시작할 수 있어요!");
             }
         }
-        // 기존과 동일하게 방장 제외 인원을 집계
-        readyCountLabel.setText("출석 " + readyCount + "/" + guestCount);
+        readyCountLabel.setText("출석 " + readyCount + "/" + totalCount);
         userListPanel.revalidate();
         userListPanel.repaint();
     }
