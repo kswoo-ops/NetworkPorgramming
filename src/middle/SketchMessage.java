@@ -5,10 +5,13 @@ import java.util.List;
 
 public class SketchMessage implements Serializable {
     private static final long serialVersionUID = 1L;
-    
+
     private List<String> textContents;
     private String type;
     private List<byte[]> allPagesData;
+    private List<SketchResultBook> resultBooks;
+    private List<Integer> winnerIndices;
+    private int[] voteCounts;
     private int pageIndex;
     private int x1, y1, x2, y2;
     private String ownerId;
@@ -21,16 +24,28 @@ public class SketchMessage implements Serializable {
 
     public List<String> getTextContents() { return textContents; }
     public void setTextContents(List<String> textContents) { this.textContents = textContents; }
+
+    public List<SketchResultBook> getResultBooks() { return resultBooks; }
+    public void setResultBooks(List<SketchResultBook> resultBooks) { this.resultBooks = resultBooks; }
+
+    public List<Integer> getWinnerIndices() { return winnerIndices; }
+    public void setWinnerIndices(List<Integer> winnerIndices) { this.winnerIndices = winnerIndices; }
+
+    public int[] getVoteCounts() { return voteCounts; }
+    public void setVoteCounts(int[] voteCounts) { this.voteCounts = voteCounts; }
+
     public SketchMessage(String type, List<byte[]> allPagesData, int pageIndex, String ownerId) {
         this.type = type;
         this.allPagesData = allPagesData;
         this.pageIndex = pageIndex;
         this.ownerId = ownerId;
     }
+
     public SketchMessage(String type, byte[] singlePageData) {
         this.type = type;
         this.singlePageData = singlePageData;
     }
+
     public SketchMessage(int x1, int y1, int x2, int y2) {
         this.type = "DRAW_LINE";
         this.x1 = x1;
@@ -38,14 +53,12 @@ public class SketchMessage implements Serializable {
         this.x2 = x2;
         this.y2 = y2;
     }
-    
- // 슬라이드 정보(책 번호, 페이지 번호, 총 페이지 수 등)를 세팅하는 메서드
+
     public void setSlideInfo(int bookIndex, int pageIndex, int totalPages) {
         this.slideBookIndex = bookIndex;
         this.slidePageIndex = pageIndex;
     }
 
-    // 데이터를 꺼내 쓸 수 있는 Getter 메서드들도 함께 추가해 주세요!
     public byte[] getSinglePageData() {
         return singlePageData;
     }
