@@ -86,6 +86,8 @@ public class ClientEx extends JFrame {
     private String mySecretWord = "";
 
     // UI 테스트용 생성자
+    private String roomName = "교실";
+    
     public ClientEx() {
         this.myNick = "테스트";
         this.mySecretWord = "사과";
@@ -93,7 +95,25 @@ public class ClientEx extends JFrame {
 
         initUI();
 
-        wordLabel.setText("내 제시어: [사과]");
+        wordLabel.setText("내 제시어: [" + mySecretWord + "]");
+        updateUIState();
+    }
+
+    public ClientEx(Socket socket, ObjectOutputStream out,
+                    ObjectInputStream in, String myNick) {
+        this(socket, out, in, myNick, "교실");
+    }
+
+    public ClientEx(Socket socket, ObjectOutputStream out,
+                    ObjectInputStream in, String myNick, String roomName) {
+        this.socket = socket;
+        this.out = out;
+        this.in = in;
+        this.myNick = myNick;
+        this.roomName = roomName != null ? roomName : "교실";
+
+        initUI();
+        startListeningServer();
         updateUIState();
     }
 
@@ -103,18 +123,7 @@ public class ClientEx extends JFrame {
     }
 
     // 기존 생성자 (서버 연동용)
-    public ClientEx(Socket socket, ObjectOutputStream out,
-                    ObjectInputStream in, String myNick) {
-        this.socket = socket;
-        this.out = out;
-        this.in = in;
-        this.myNick = myNick;
-
-        initUI();
-        startListeningServer();
-        updateUIState();
-    }
-
+    
     private void initUI() {
         setTitle("텔레스트레이션 릴레이 스케치북 [" + (myNick != null ? myNick : "플레이어") + "]");
         setSize(1050, 700);
@@ -641,7 +650,7 @@ public class ClientEx extends JFrame {
         dispose();
 
         if (socket != null && out != null && in != null) {
-            LobbyScreen lobby = new LobbyScreen(socket, out, in, myNick);
+            LobbyScreen lobby = new LobbyScreen(socket, out, in, myNick, roomName);
             lobby.setVisible(true);
         }
     }

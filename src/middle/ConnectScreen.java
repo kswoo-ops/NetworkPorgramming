@@ -1,4 +1,3 @@
-
 package middle;
 
 import javax.swing.*;
@@ -32,18 +31,15 @@ public class ConnectScreen extends JFrame {
         setTitle("마법소녀 - 접속");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
 
-        // 전체 배경
         JPanel background = new JPanel(new BorderLayout(0, 25));
         background.setBackground(BOARD);
         background.setBorder(BorderFactory.createEmptyBorder(20, 40, 20, 40));
         setContentPane(background);
 
-        // 상단 로고
         JLabel logo = new JLabel(loadLogo(), SwingConstants.CENTER);
         logo.setPreferredSize(new Dimension(230, 90));
         background.add(logo, BorderLayout.NORTH);
 
-        // 접속 정보 입력 영역
         JPanel inputPanel = new JPanel(new GridLayout(3, 1, 0, 8));
         inputPanel.setBackground(PAPER);
         inputPanel.setBorder(BorderFactory.createCompoundBorder(
@@ -63,7 +59,6 @@ public class ConnectScreen extends JFrame {
         centerPanel.add(inputPanel, gbc);
         background.add(centerPanel, BorderLayout.CENTER);
 
-        // 하단 시작 버튼
         JPanel bottom = new JPanel(new BorderLayout(0, 8));
         bottom.setOpaque(false);
 
@@ -90,7 +85,6 @@ public class ConnectScreen extends JFrame {
         setLocationRelativeTo(null);
     }
 
-    // 로고 불러오기
     private ImageIcon loadLogo() {
         URL url = getClass().getResource("/middle/image/" + LOGO_PATH);
 
@@ -122,7 +116,6 @@ public class ConnectScreen extends JFrame {
         }
     }
 
-    // 텍스트 입력창
     private JPanel makeRow(String title, JTextField field) {
         JPanel row = new JPanel(new BorderLayout(0, 5));
         row.setOpaque(false);
@@ -147,7 +140,6 @@ public class ConnectScreen extends JFrame {
         return row;
     }
 
-    // 둥근 시작 버튼
     private static class RoundedButton extends JButton {
         RoundedButton() {
             super("시작");
@@ -183,7 +175,6 @@ public class ConnectScreen extends JFrame {
         }
     }
 
-    // 접속 정보 검사
     private void tryConnect() {
         if (!startButton.isEnabled()) return;
 
@@ -218,7 +209,6 @@ public class ConnectScreen extends JFrame {
         new Thread(() -> connect(nick, ip, port)).start();
     }
 
-    // 서버 접속
     private void connect(String nick, String ip, int port) {
         Socket socket = new Socket();
 
@@ -236,8 +226,10 @@ public class ConnectScreen extends JFrame {
             Object response = in.readObject();
 
             if ("JOIN_OK".equals(response)) {
-                SwingUtilities.invokeLater(() ->
-                        new LobbyScreen(socket, out, in, nick).setVisible(true));
+                SwingUtilities.invokeLater(() -> {
+                    dispose();
+                    new RoomListScreen(socket, out, in, nick).setVisible(true);
+                });
             } else {
                 socket.close();
                 fail(response instanceof String && ((String) response).startsWith("JOIN_FAIL:")

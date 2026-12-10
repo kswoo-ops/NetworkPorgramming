@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class LobbyScreen extends JFrame {
-    // 칠판 + 오래된 출석부(종이) 테마
     private static final Color BOARD = new Color(35, 92, 66);
     private static final Color BOARD_DARK = new Color(24, 70, 51);
     private static final Color PAPER = new Color(246, 236, 205);
@@ -24,6 +23,8 @@ public class LobbyScreen extends JFrame {
     private final ObjectOutputStream out;
     private final ObjectInputStream in;
     private final String myName;
+    private final String roomName;
+
     private boolean isReady = false;
     private String hostName = null;
     private List<String> lastNames = new ArrayList<>();
@@ -36,14 +37,20 @@ public class LobbyScreen extends JFrame {
     private final JTextField chatField = new JTextField();
     private final JLabel statusLabel = new JLabel("모두 출석하면 수업을 시작할 수 있어요!");
     private final JButton readyButton = new JButton("출석하기");
+    private final JButton leaveRoomButton = new JButton("방 나가기");
 
     public LobbyScreen(Socket socket, ObjectOutputStream out, ObjectInputStream in, String myName) {
+        this(socket, out, in, myName, "교실");
+    }
+
+    public LobbyScreen(Socket socket, ObjectOutputStream out, ObjectInputStream in, String myName, String roomName) {
         this.socket = socket;
         this.out = out;
         this.in = in;
         this.myName = myName;
+        this.roomName = roomName != null ? roomName : "교실";
 
-        setTitle("마법소녀 - 교실 대기실 (" + myName + ")");
+        setTitle("마법소녀 - " + this.roomName + " (" + myName + ")");
         setSize(900, 530);
         setLocationRelativeTo(null);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
@@ -53,15 +60,32 @@ public class LobbyScreen extends JFrame {
         background.setBorder(BorderFactory.createEmptyBorder(18, 20, 20, 20));
         setContentPane(background);
 
-        JLabel heading = new JLabel("마법소녀 교실  ·  수업 준비 시간", SwingConstants.CENTER);
-        heading.setFont(new Font("맑은 고딕", Font.BOLD, 23));
+        JPanel topHeader = new JPanel(new BorderLayout());
+        topHeader.setOpaque(false);
+
+        JLabel heading = new JLabel("마법소녀 교실 [" + this.roomName + "]  ·  수업 준비 시간", SwingConstants.CENTER);
+        heading.setFont(new Font("맑은 고딕", Font.BOLD, 22));
         heading.setForeground(CHALK);
-        background.add(heading, BorderLayout.NORTH);
+
+        styleButton(leaveRoomButton);
+        leaveRoomButton.addActionListener(e -> leaveToRoomList());
+
+        topHeader.add(heading, BorderLayout.CENTER);
+        topHeader.add(leaveRoomButton, BorderLayout.EAST);
+
+        background.add(topHeader, BorderLayout.NORTH);
         background.add(buildLeftPanel(), BorderLayout.WEST);
         background.add(buildRightPanel(), BorderLayout.CENTER);
 
         startReceiveThread();
         send("LOBBY_SYNC");
+    }
+
+    private void leaveToRoomList() {
+        send("LEAVE_ROOM");
+        running = false;
+        dispose();
+        new RoomListScreen(socket, out, in, myName).setVisible(true);
     }
 
     private static JPanel paperPanel(LayoutManager layout) {
@@ -79,6 +103,7 @@ public class LobbyScreen extends JFrame {
         button.setForeground(INK);
         button.setFocusPainted(false);
         button.setOpaque(true);
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         button.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(PAPER_EDGE),
                 BorderFactory.createEmptyBorder(8, 12, 8, 12)));
@@ -251,7 +276,7 @@ public class LobbyScreen extends JFrame {
                 running = false;
                 SwingUtilities.invokeLater(() -> {
                     dispose();
-                    ClientEx gameScreen = new ClientEx(socket, out, in, myName);
+                    ClientEx gameScreen = new ClientEx(socket, out, in, myName, roomName);
                     gameScreen.handleGameStart(msg);
                     gameScreen.setVisible(true);
                 });

@@ -1,3 +1,4 @@
+
 package middle;
 
 import java.io.Serializable;
@@ -10,6 +11,7 @@ public class SketchMessage implements Serializable {
     private String type;
     private List<byte[]> allPagesData;
     private List<SketchResultBook> resultBooks;
+    private List<RoomInfo> roomList;
     private List<Integer> winnerIndices;
     private int[] voteCounts;
     private int pageIndex;
@@ -17,16 +19,19 @@ public class SketchMessage implements Serializable {
     private String ownerId;
     private boolean completed;
     private String secretWord;
-    private byte[] singlePageData; // 단일 페이지 전송용
-    private String ownerName;      // 누구의 스케치북인지 표시용
-    private int slideBookIndex;    // 현재 몇 번째 책인지
-    private int slidePageIndex;    // 현재 책의 몇 번째 페이지인지
+    private byte[] singlePageData;
+    private String ownerName;
+    private int slideBookIndex;
+    private int slidePageIndex;
 
     public List<String> getTextContents() { return textContents; }
     public void setTextContents(List<String> textContents) { this.textContents = textContents; }
 
     public List<SketchResultBook> getResultBooks() { return resultBooks; }
     public void setResultBooks(List<SketchResultBook> resultBooks) { this.resultBooks = resultBooks; }
+
+    public List<RoomInfo> getRoomList() { return roomList; }
+    public void setRoomList(List<RoomInfo> roomList) { this.roomList = roomList; }
 
     public List<Integer> getWinnerIndices() { return winnerIndices; }
     public void setWinnerIndices(List<Integer> winnerIndices) { this.winnerIndices = winnerIndices; }
@@ -59,22 +64,10 @@ public class SketchMessage implements Serializable {
         this.slidePageIndex = pageIndex;
     }
 
-    public byte[] getSinglePageData() {
-        return singlePageData;
-    }
-
-    public void setSinglePageData(byte[] singlePageData) {
-        this.singlePageData = singlePageData;
-    }
-
-    public int getSlideBookIndex() {
-        return slideBookIndex;
-    }
-
-    public int getSlidePageIndex() {
-        return slidePageIndex;
-    }
-
+    public byte[] getSinglePageData() { return singlePageData; }
+    public void setSinglePageData(byte[] singlePageData) { this.singlePageData = singlePageData; }
+    public int getSlideBookIndex() { return slideBookIndex; }
+    public int getSlidePageIndex() { return slidePageIndex; }
     public String getType() { return type; }
     public List<byte[]> getAllPagesData() { return allPagesData; }
     public int getPageIndex() { return pageIndex; }
