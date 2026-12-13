@@ -8,6 +8,13 @@ public class SketchMessage implements Serializable {
 
     private List<String> textContents;
     private String type;
+    private long deadline;
+    private int totalRounds;
+    public long getDeadline(){return deadline;}
+    public void setDeadline(long v){deadline=v;}
+    public int getTotalRounds(){return totalRounds;}
+    public void setTotalRounds(int v){totalRounds=v;}
+
     private List<byte[]> allPagesData;
     private List<SketchResultBook> resultBooks;
     private List<Integer> winnerIndices;
@@ -18,6 +25,11 @@ public class SketchMessage implements Serializable {
     private boolean completed;
     private String secretWord;
     private byte[] singlePageData; // 단일 페이지 전송용
+    private String authorName;
+    public String getAuthorName(){return authorName;}
+    public void setAuthorName(String v){authorName=v;}
+    public String getOwnerName(){return ownerName;}
+    public void setOwnerName(String v){ownerName=v;}
     private String ownerName;      // 누구의 스케치북인지 표시용
     private int slideBookIndex;    // 현재 몇 번째 책인지
     private int slidePageIndex;    // 현재 책의 몇 번째 페이지인지
