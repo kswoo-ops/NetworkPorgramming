@@ -61,6 +61,7 @@ public class LobbyScreen extends JFrame {
         background.add(buildRightPanel(), BorderLayout.CENTER);
 
         startReceiveThread();
+        send("LOBBY_SYNC");
     }
 
     private static JPanel paperPanel(LayoutManager layout) {
@@ -173,7 +174,6 @@ public class LobbyScreen extends JFrame {
     }
 
     private void toggleReady() {
-        // 서버 프로토콜은 변경하지 않음
         send(isReady ? "PLAYER_UNREADY" : "PLAYER_READY");
     }
 
@@ -201,11 +201,18 @@ public class LobbyScreen extends JFrame {
             try {
                 Object obj;
                 while (running && (obj = in.readObject()) != null) {
+                    if (!running) {
+                        break;
+                    }
                     handleMessage(obj);
                 }
             } catch (Exception e) {
-                if (!running) return;
+                if (!running) {
+                    return;
+                }
+                e.printStackTrace();
                 SwingUtilities.invokeLater(() -> {
+                    if (!running) return;
                     JOptionPane.showMessageDialog(this, "서버와의 연결이 끊어졌습니다.");
                     dispose();
                     new ConnectScreen().setVisible(true);

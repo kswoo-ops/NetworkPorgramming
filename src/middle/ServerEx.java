@@ -7,12 +7,95 @@ import java.util.*;
 public class ServerEx {
     private static final int PORT = 5000;
     private static final List<ClientHandler> clients = new ArrayList<>();
-    private static final String[] WORDS = {
-            "감자", "김치", "아이스크림", "바나나", "자전거", "컴퓨터", "축구공", "피아노"
-    };
+
 
     private static ClientHandler host = null;
-    private static boolean gameInProgress = false;
+    private static volatile boolean gameInProgress = false;
+    private static boolean votingInProgress = false;
+    private static List<SketchResultBook> lastResultBooks = new ArrayList<>();
+    private static List<ClientHandler> roster = new ArrayList<>();
+    private static int round;
+    private static long deadline;
+    private static final java.util.Timer timer = new java.util.Timer(true);
+    private static long generation;
+    private static void scheduleDeadline() {
+        final long token = ++generation;
+        timer.schedule(new TimerTask(){ public void run(){ synchronized(clients){
+            if (!gameInProgress || token != generation) return;
+            for (ClientHandler c : roster) if (!c.readyToSwap) {
+                c.currentBookPages.add(blankPage()); c.currentTextContents.add(""); c.readyToSwap=true;
+            }
+            advance();
+        }}}, 121000);
+    }
+    private static byte[] blankPage(){
+        try { java.awt.image.BufferedImage img=new java.awt.image.BufferedImage(850,480,java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.awt.Graphics2D g=img.createGraphics(); g.setColor(java.awt.Color.WHITE); g.fillRect(0,0,850,480); g.dispose();
+            ByteArrayOutputStream b=new ByteArrayOutputStream(); javax.imageio.ImageIO.write(img,"png",b); return b.toByteArray();
+        } catch(IOException e){return new byte[0];}
+    }
+    private static void advance(){
+        for(ClientHandler c:roster) if(!c.readyToSwap) return;
+        int n=roster.size();
+        if(n==0)return;
+        List<List<byte[]>> pages=new ArrayList<>(); List<List<String>> texts=new ArrayList<>(); List<String> owners=new ArrayList<>();
+        for(ClientHandler c:roster){pages.add(c.currentBookPages);texts.add(c.currentTextContents);owners.add(c.currentBookOwnerId);}
+        round++; boolean done=round>=n; deadline=System.currentTimeMillis()+120000;
+        for(int i=0;i<n;i++){
+            ClientHandler c=roster.get(i); int from=(i+n-1)%n;
+            c.currentBookPages=pages.get(from); c.currentTextContents=texts.get(from); c.currentBookOwnerId=owners.get(from); c.readyToSwap=false;
+            SketchMessage m=new SketchMessage("RECEIVE_BOOK",c.currentBookPages,round,c.currentBookOwnerId);
+            m.setTextContents(c.currentTextContents);m.setCompleted(done);m.setDeadline(deadline);m.setTotalRounds(n);sendToClient(c,m);
+        }
+        if(!done){scheduleDeadline();return;}
+        ++generation;
+        playbackWaiting = true;
+        for (ClientHandler c : roster) {
+            SketchMessage ready = new SketchMessage("HISTORY_READY", null);
+            ready.setCompleted(c == host);
+            sendToClient(c, ready);
+        }
+    }
+
+    private static boolean playbackWaiting;
+    private static void startHistory(ClientHandler requester) {
+        synchronized (clients) {
+            if (!gameInProgress || !playbackWaiting || requester != host) return;
+            playbackWaiting = false;
+            final long token = ++generation;
+            List<ClientHandler> audience = new ArrayList<>(roster);
+            int n = audience.size();
+            lastResultBooks = new ArrayList<>();
+            for (ClientHandler c : audience) {
+                String word = c.currentTextContents.isEmpty() ? "" : c.currentTextContents.get(0);
+                lastResultBooks.add(new SketchResultBook(c.currentBookOwnerId,
+                    findNickById(audience,c.currentBookOwnerId,c.nickName), word,
+                    c.currentBookPages,c.currentTextContents));
+                c.isReady=false; c.voteSubmitted=false; c.votedBookIndex=-1;
+            }
+            timer.schedule(new TimerTask() {
+                int b=0,p=0;
+                public void run() { synchronized(clients) {
+                    if (!gameInProgress || token != generation || !roster.equals(audience)) {cancel();return;}
+                    if (b>=n) {
+                        votingInProgress=true;
+                        SketchMessage results=new SketchMessage("GAME_RESULTS",null);
+                        results.setResultBooks(lastResultBooks); results.setCompleted(true);
+                        for(ClientHandler c:audience) sendToClient(c,results);
+                        cancel(); checkAndBroadcastVoteProgress(); return;
+                    }
+                    SketchResultBook book=lastResultBooks.get(b);
+                    SketchMessage m=new SketchMessage("SHOW_SLIDE",book.getPagesData().get(p));
+                    m.setOwnerId(book.getOwnerId()); m.setOwnerName(book.getOwnerName());
+                    m.setAuthorName(audience.get((b+p)%n).nickName);
+                    m.setSecretWord(book.getTextContents().get(p));
+                    m.setSlideInfo(b,p,n); m.setTotalRounds(n);
+                    for(ClientHandler c:audience) sendToClient(c,m);
+                    if(++p>=book.getPagesData().size()){p=0;b++;}
+                }}
+            }, 0, 2500);
+        }
+    }
 
     public static void main(String[] args) {
         System.out.println("텔레스트레이션 릴레이 서버 시작... (포트: " + PORT + ")");
@@ -44,6 +127,32 @@ public class ServerEx {
                 c.closeQuietly();
             }
         }
+    }
+
+    private static void sendLobbyStateTo(ClientHandler target) {
+        if (target == null || !target.joined) {
+            return;
+        }
+        String userListMsg;
+        String hostMsg;
+
+        synchronized (clients) {
+            StringBuilder sb = new StringBuilder("USERS:");
+            for (ClientHandler c : clients) {
+                if (!c.joined) continue;
+                if (sb.length() > 6) {
+                    sb.append(",");
+                }
+                sb.append(c.nickName).append("=").append(c.isReady ? "1" : "0");
+            }
+            userListMsg = sb.toString();
+            hostMsg = (host != null && host.joined) ? "HOST:" + host.nickName : null;
+        }
+
+        if (hostMsg != null) {
+            sendToClient(target, hostMsg);
+        }
+        sendToClient(target, userListMsg);
     }
 
     // 모든 접속자에게 현재 플레이어 목록("이름=0/1")과 방장("HOST:이름")을 브로드캐스트
@@ -87,6 +196,103 @@ public class ServerEx {
         return joinedList;
     }
 
+    private static String findNickById(List<ClientHandler> players, String ownerId, String fallbackWord) {
+        if (ownerId != null) {
+            for (ClientHandler c : players) {
+                if (ownerId.equals(c.clientId)) {
+                    return c.nickName;
+                }
+            }
+        }
+        return fallbackWord != null ? fallbackWord : "알 수 없음";
+    }
+
+    private static void checkAndBroadcastVoteProgress() {
+        synchronized(clients) {
+        List<ClientHandler> snapshot;
+        int totalVoters = 0;
+        int submittedCount = 0;
+        boolean allVoted = false;
+        int[] counts = null;
+        List<Integer> winners = null;
+
+        synchronized (clients) {
+            if (!votingInProgress || lastResultBooks.isEmpty()) {
+                return;
+            }
+
+            snapshot = new ArrayList<>();
+            for (ClientHandler c : clients) {
+                if (c.joined) {
+                    snapshot.add(c);
+                    totalVoters++;
+                    if (c.voteSubmitted) {
+                        submittedCount++;
+                    }
+                }
+            }
+
+            if (totalVoters == 0) {
+                votingInProgress = false; gameInProgress=false; roster=new ArrayList<>();
+                return;
+            }
+
+            if (submittedCount == totalVoters) {
+                allVoted = true;
+                votingInProgress = false;
+                gameInProgress = false;
+                roster=new ArrayList<>();
+
+                int bookCount = lastResultBooks.size();
+                counts = new int[bookCount];
+                for (ClientHandler c : snapshot) {
+                    if (c.votedBookIndex >= 0 && c.votedBookIndex < bookCount) {
+                        counts[c.votedBookIndex]++;
+                    }
+                }
+
+                int maxVotes = -1;
+                for (int v : counts) {
+                    if (v > maxVotes) {
+                        maxVotes = v;
+                    }
+                }
+
+                winners = new ArrayList<>();
+                for (int i = 0; i < bookCount; i++) {
+                    if (counts[i] == maxVotes) {
+                        winners.add(i);
+                    }
+                }
+
+                for (ClientHandler c : clients) {
+                    c.isReady = false;
+                    c.readyToSwap = false;
+                    c.votedBookIndex = -1;
+                    c.voteSubmitted = false;
+                }
+            }
+        }
+
+        String statusMsg = "VOTE_STATUS:" + submittedCount + "," + totalVoters;
+        for (ClientHandler c : snapshot) {
+            sendToClient(c, statusMsg);
+        }
+
+        if (allVoted) {
+            SketchMessage resultMsg = new SketchMessage("VOTE_RESULT", null);
+            resultMsg.setWinnerIndices(winners);
+            resultMsg.setVoteCounts(counts);
+
+            for (ClientHandler c : snapshot) {
+                sendToClient(c, resultMsg);
+            }
+            ServerEx.broadcastUserList();
+            System.out.println("[투표 종료] 1등 인덱스: " + winners + ", 득표수: " + Arrays.toString(counts));
+        }
+    }
+
+        }
     public static class ClientHandler extends Thread {
         private Socket socket;
         private ObjectInputStream reader;
@@ -100,6 +306,8 @@ public class ServerEx {
         private String currentBookOwnerId;
         private boolean isReady = false;
         private boolean readyToSwap = false;
+        private int votedBookIndex=-1;
+        private boolean voteSubmitted=false;
         public boolean isSlideReady = false;
 
         public ClientHandler(Socket socket) {
@@ -119,6 +327,7 @@ public class ServerEx {
         private void tryStartGame() {
             List<ClientHandler> snapshot;
             synchronized (clients) {
+                if (gameInProgress) return;
                 if (this != host) {
                     sendToClient(this, "NOTIFY:방장만 게임을 시작할 수 있습니다.");
                     return;
@@ -144,15 +353,17 @@ public class ServerEx {
                 }
 
                 gameInProgress = true;
-            }
+                votingInProgress=false; playbackWaiting=false; lastResultBooks.clear();
+                roster = new ArrayList<>(snapshot); round=0; deadline=System.currentTimeMillis()+120000;
+            
 
-            Random rand = new Random();
+
             int totalPlayers = snapshot.size();
             System.out.println("[게임 시작] 총 " + totalPlayers + "명 참여 (방장: " + nickName + ")");
 
             for (int i = 0; i < totalPlayers; i++) {
                 ClientHandler c = snapshot.get(i);
-                String assignedWord = WORDS[rand.nextInt(WORDS.length)];
+
 
                 c.currentBookOwnerId = c.clientId;
                 c.currentBookPages = new ArrayList<>();
@@ -161,8 +372,10 @@ public class ServerEx {
 
                 SketchMessage startMsg = new SketchMessage(
                         "GAME_START", c.currentBookPages, 0, c.currentBookOwnerId);
-                startMsg.setSecretWord(assignedWord);
+                startMsg.setDeadline(deadline); startMsg.setTotalRounds(totalPlayers);
                 sendToClient(c, startMsg);
+            }
+            scheduleDeadline();
             }
         }
 
@@ -183,6 +396,7 @@ public class ServerEx {
                         if (msgStr.startsWith("JOIN:")) {
                             String parsedNick = msgStr.substring(5).trim();
                             String error = null;
+                            if (gameInProgress) { sendToClient(this,"JOIN_FAIL:게임 진행 중입니다."); continue; }
 
                             if (parsedNick.isEmpty()) {
                                 error = "닉네임이 비어 있습니다.";
@@ -218,6 +432,7 @@ public class ServerEx {
                         } else if (!this.joined) {
                             // JOIN 전에는 다른 메시지 무시
                         }
+                        else if ("LOBBY_SYNC".equals(msgStr)) { sendLobbyStateTo(this); }
                         // 2. 대기실 채팅 처리
                         else if (msgStr.startsWith("CHAT:")) {
                             String chatContent = msgStr.substring(5);
@@ -248,140 +463,41 @@ public class ServerEx {
                         else if ("START_GAME".equals(msgStr)) {
                             tryStartGame();
                         }
+                        // 6. 결과 히스토리 투표 완료 처리
+                        else if ("PLAY_HISTORY".equals(msgStr)) {
+                            startHistory(this);
+                        } else if (msgStr.startsWith("VOTE_SUBMIT:")) {
+                            try {
+                                int chosenIdx = Integer.parseInt(msgStr.substring(12).trim());
+                                boolean accepted = false;
+                                synchronized (clients) {
+                                    if (votingInProgress && !this.voteSubmitted
+                                            && chosenIdx >= 0 && chosenIdx < lastResultBooks.size()) {
+                                        this.votedBookIndex = chosenIdx;
+                                        this.voteSubmitted = true;
+                                        accepted = true;
+                                    }
+                                }
+                                if (accepted) {
+                                    System.out.println("[투표 완료] " + nickName + " -> " + (chosenIdx + 1) + "번 히스토리");
+                                    ServerEx.checkAndBroadcastVoteProgress();
+                                }
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
+
 
                     } else if (obj instanceof SketchMessage) {
                         if (!this.joined) continue;
                         SketchMessage msg = (SketchMessage) obj;
 
                         if ("PASS_PAGE".equals(msg.getType())) {
-                            this.currentBookPages = (msg.getAllPagesData() != null)
-                                    ? new ArrayList<>(msg.getAllPagesData())
-                                    : new ArrayList<>();
-                            this.currentTextContents = (msg.getTextContents() != null)
-                                    ? new ArrayList<>(msg.getTextContents())
-                                    : new ArrayList<>();
-                            if (msg.getOwnerId() != null) {
-                                this.currentBookOwnerId = msg.getOwnerId();
-                            }
-                            this.readyToSwap = true;
-
-                            List<ClientHandler> snapshot = getJoinedSnapshot();
-                            boolean allReady = !snapshot.isEmpty();
-                            for (ClientHandler c : snapshot) {
-                                if (!c.readyToSwap) {
-                                    allReady = false;
-                                    break;
-                                }
-                            }
-
-                            if (allReady) {
-                                int size = snapshot.size();
-
-                                class BookUnit {
-                                    final List<byte[]> pages;
-                                    final List<String> texts;
-                                    final String ownerId;
-
-                                    BookUnit(List<byte[]> p, List<String> t, String o) {
-                                        pages = p;
-                                        texts = t;
-                                        ownerId = o;
-                                    }
-                                }
-
-                                BookUnit[] incoming = new BookUnit[size];
-                                for (int i = 0; i < size; i++) {
-                                    ClientHandler c = snapshot.get(i);
-                                    incoming[i] = new BookUnit(
-                                            c.currentBookPages, c.currentTextContents, c.currentBookOwnerId);
-                                }
-
-                                BookUnit[] rotated = new BookUnit[size];
-                                for (int i = 0; i < size; i++) {
-                                    int nextIndex = (i + 1) % size;
-                                    rotated[nextIndex] = incoming[i];
-                                }
-
-                                boolean isAllGameCompleted = true;
-
-                                for (int i = 0; i < size; i++) {
-                                    ClientHandler c = snapshot.get(i);
-                                    BookUnit u = rotated[i];
-                                    c.currentBookPages = u.pages;
-                                    c.currentTextContents = u.texts;
-                                    c.currentBookOwnerId = u.ownerId;
-
-                                    boolean isCompleted = u.ownerId != null && u.ownerId.equals(c.clientId);
-                                    if (!isCompleted) {
-                                        isAllGameCompleted = false;
-                                    }
-
-                                    int nextPageIndex = u.pages.size();
-
-                                    SketchMessage outMsg = new SketchMessage(
-                                            "RECEIVE_BOOK", u.pages, nextPageIndex, u.ownerId);
-                                    outMsg.setCompleted(isCompleted);
-                                    outMsg.setTextContents(u.texts);
-
-                                    c.readyToSwap = false;
-                                    sendToClient(c, outMsg);
-                                }
-
-                                if (isAllGameCompleted) {
-                                    new java.util.Timer().schedule(new java.util.TimerTask() {
-                                        private int currentBookIdx = 0;
-                                        private int currentPageIdx = 0;
-
-                                        @Override
-                                        public void run() {
-                                            List<ClientHandler> slideSnapshot = getJoinedSnapshot();
-                                            if (slideSnapshot.isEmpty()) {
-                                                gameInProgress = false;
-                                                this.cancel();
-                                                return;
-                                            }
-
-                                            if (currentBookIdx >= slideSnapshot.size()) {
-                                                SketchMessage endMsg = new SketchMessage("SLIDE_END", null);
-                                                for (ClientHandler c : slideSnapshot) {
-                                                    sendToClient(c, endMsg);
-                                                }
-                                                gameInProgress = false;
-                                                synchronized (clients) {
-                                                    for (ClientHandler c : clients) {
-                                                        c.isReady = false;
-                                                        c.readyToSwap = false;
-                                                    }
-                                                }
-                                                ServerEx.broadcastUserList();
-                                                this.cancel();
-                                                return;
-                                            }
-
-                                            ClientHandler targetClient = slideSnapshot.get(currentBookIdx);
-                                            List<byte[]> pages = targetClient.currentBookPages;
-
-                                            if (pages != null && currentPageIdx < pages.size()) {
-                                                byte[] pageImgBytes = pages.get(currentPageIdx);
-                                                if (pageImgBytes != null && pageImgBytes.length > 0) {
-                                                    SketchMessage slideMsg = new SketchMessage("SHOW_SLIDE", pageImgBytes);
-                                                    slideMsg.setOwnerId(targetClient.clientId);
-                                                    slideMsg.setSlideInfo(currentBookIdx, currentPageIdx, pages.size());
-
-                                                    for (ClientHandler c : slideSnapshot) {
-                                                        sendToClient(c, slideMsg);
-                                                    }
-                                                }
-                                                currentPageIdx++;
-                                            } else {
-                                                currentPageIdx = 0;
-                                                currentBookIdx++;
-                                            }
-                                        }
-                                    }, 5000, 1500);
-                                }
-                            } else {
-                                sendToClient(this, "NOTIFY:모든 참가자가 페이지 작성을 마칠 때까지 대기 중입니다...");
+                            synchronized(clients) {
+                                if(!gameInProgress || !roster.contains(this) || round>=roster.size() || readyToSwap || msg.getPageIndex()!=round || !Objects.equals(msg.getOwnerId(),currentBookOwnerId)) continue;
+                                List<byte[]> incoming=msg.getAllPagesData(); List<String> texts=msg.getTextContents();
+                                if(incoming==null || incoming.size()!=round+1 || texts==null || texts.size()!=round+1) continue;
+                                currentBookPages.add(incoming.get(round)); currentTextContents.add(texts.get(round)); readyToSwap=true;
+                                advance();
                             }
                         }
                     }
@@ -393,8 +509,15 @@ public class ServerEx {
                 e.printStackTrace();
             } finally {
                 boolean needBroadcast = false;
+                boolean needVoteRecheck = false;
                 synchronized (clients) {
                     clients.remove(this);
+                    needVoteRecheck = votingInProgress;
+                    if(gameInProgress && !votingInProgress && roster.contains(this)){
+                        ++generation; gameInProgress=false;
+                        for(ClientHandler c:roster) if(c!=this){sendToClient(c,new SketchMessage("GAME_ABORT",null)); c.isReady=false;}
+                        roster=new ArrayList<>();
+                    }
                     if (host == this) {
                         host = null;
                         for (ClientHandler c : clients) {
@@ -423,6 +546,7 @@ public class ServerEx {
                     }
                 }
                 closeQuietly();
+                if (needVoteRecheck) checkAndBroadcastVoteProgress();
                 if (needBroadcast) {
                     System.out.println("[퇴장] " + nickName);
                     ServerEx.broadcastUserList();
