@@ -12,6 +12,7 @@ public class SketchResultBook implements Serializable {
     private String secretWord;
     private List<byte[]> pagesData;
     private List<String> textContents;
+    private List<String> authorNames = new ArrayList<>();
 
     public SketchResultBook(String ownerId, String ownerName, String secretWord,
                             List<byte[]> pagesData, List<String> textContents) {
@@ -20,6 +21,16 @@ public class SketchResultBook implements Serializable {
         this.secretWord = secretWord;
         this.pagesData = pagesData != null ? new ArrayList<>(pagesData) : new ArrayList<>();
         this.textContents = textContents != null ? new ArrayList<>(textContents) : new ArrayList<>();
+    }
+
+    public SketchResultBook(String ownerId, String ownerName, String secretWord,
+                            List<byte[]> pagesData, List<String> textContents, List<String> authorNames) {
+        this(ownerId, ownerName, secretWord, pagesData, textContents);
+        this.authorNames = authorNames != null ? new ArrayList<>(authorNames) : new ArrayList<>();
+    }
+
+    public List<String> getAuthorNames() {
+        return authorNames;
     }
 
     public String getOwnerId() {
