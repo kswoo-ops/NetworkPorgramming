@@ -9,6 +9,8 @@ import java.io.*;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -73,7 +75,7 @@ public class ClientEx extends JFrame {
     private int selectedBookIndex = 0;
     private int selectedResultPageIndex = 0;
 
-    private int votedBookIndex = -1;
+    private Set<Integer> votedBooks = new LinkedHashSet<>();
     private boolean hasSubmittedVote = false;
     private boolean isVoteFinished = false;
     private int voteSubmittedCount = 0;
@@ -402,7 +404,7 @@ public class ClientEx extends JFrame {
         }
         this.isGameStarted = true;
         this.isResultMode = false;
-        this.votedBookIndex = -1;
+        this.votedBooks = new LinkedHashSet<>();
         this.hasSubmittedVote = false;
         this.isVoteFinished = false;
         this.winnerBookIndices.clear();
@@ -587,7 +589,7 @@ public class ClientEx extends JFrame {
         isWaitingForSwap = false;
         isResultMode = true;
 
-        votedBookIndex = -1;
+        votedBooks = new LinkedHashSet<>();
         hasSubmittedVote = false;
         isVoteFinished = false;
         voteSubmittedCount = 0;
@@ -639,7 +641,9 @@ public class ClientEx extends JFrame {
         if (selectedBookIndex < 0 || selectedBookIndex >= resultBooks.size()) {
             return;
         }
-        votedBookIndex = selectedBookIndex;
+        if (!votedBooks.remove(selectedBookIndex)) {
+            votedBooks.add(selectedBookIndex);
+        }
         buildResultBookButtons();
         updateVoteControls();
     }
@@ -648,17 +652,20 @@ public class ClientEx extends JFrame {
         if (!isResultMode || hasSubmittedVote || isVoteFinished) {
             return;
         }
-        if (votedBookIndex < 0 || votedBookIndex >= resultBooks.size()) {
-            JOptionPane.showMessageDialog(this, "먼저 가장 웃긴 히스토리를 1개 선택해 주세요!");
-            return;
-        }
         if (out == null) {
             return;
         }
 
         try {
             synchronized (out) {
-                out.writeObject("VOTE_SUBMIT:" + votedBookIndex);
+                StringBuilder voteArg = new StringBuilder();
+                for (int v : votedBooks) {
+                    if (voteArg.length() > 0) {
+                        voteArg.append(",");
+                    }
+                    voteArg.append(v);
+                }
+                out.writeObject("VOTE_SUBMIT:" + voteArg);
                 out.flush();
                 out.reset();
             }
@@ -738,19 +745,25 @@ public class ClientEx extends JFrame {
         voteStatusLabel.setText("투표 완료 " + voteSubmittedCount + "/" + voteTotalCount);
 
         if (hasSubmittedVote) {
-            String votedWord = (votedBookIndex >= 0 && votedBookIndex < resultBooks.size())
-                    ? resultBooks.get(votedBookIndex).getSecretWord()
-                    : "";
-            voteSelectButton.setText("선택됨: [" + votedWord + "]");
+            StringBuilder votedWords = new StringBuilder();
+            for (int v : votedBooks) {
+                if (v >= 0 && v < resultBooks.size()) {
+                    if (votedWords.length() > 0) {
+                        votedWords.append(", ");
+                    }
+                    votedWords.append(resultBooks.get(v).getSecretWord());
+                }
+            }
+            voteSelectButton.setText("선택됨: [" + votedWords + "]");
             voteSelectButton.setEnabled(false);
             voteCompleteButton.setText("투표 완료됨");
             voteCompleteButton.setEnabled(false);
         } else {
-            boolean isCurrentVoted = (votedBookIndex == selectedBookIndex && votedBookIndex >= 0);
-            voteSelectButton.setText(isCurrentVoted ? "✔ 이 히스토리 선택됨" : "👍 이 히스토리에 투표");
+            boolean isCurrentVoted = votedBooks.contains(selectedBookIndex);
+            voteSelectButton.setText(isCurrentVoted ? "✔ 선택됨 (다시 누르면 취소)" : "👍 이 히스토리에 투표");
             voteSelectButton.setEnabled(true);
-            voteCompleteButton.setText("✅ 투표 완료");
-            voteCompleteButton.setEnabled(votedBookIndex >= 0);
+            voteCompleteButton.setText(votedBooks.isEmpty() ? "✅ 투표 안 하고 완료" : "✅ 투표 완료");
+            voteCompleteButton.setEnabled(true);
         }
     }
 
@@ -775,7 +788,7 @@ public class ClientEx extends JFrame {
 
             if (isVoteFinished && i < finalVoteCounts.length) {
                 labelBuilder.append(" (").append(finalVoteCounts[i]).append("표)");
-            } else if (i == votedBookIndex) {
+            } else if (votedBooks.contains(i)) {
                 labelBuilder.append(" [내 투표]");
             }
 
@@ -785,7 +798,7 @@ public class ClientEx extends JFrame {
                 btn.setBackground(new Color(255, 215, 115));
             } else if (i == selectedBookIndex) {
                 btn.setBackground(new Color(251, 224, 148));
-            } else if (i == votedBookIndex) {
+            } else if (votedBooks.contains(i)) {
                 btn.setBackground(new Color(210, 232, 199));
             }
 
@@ -801,6 +814,72 @@ public class ClientEx extends JFrame {
 
         resultBookButtonsPanel.revalidate();
         resultBookButtonsPanel.repaint();
+    }
+
+    private JPanel buildFullHistoryPanel(SketchResultBook book, List<BufferedImage> imgs,
+                                         List<String> texts, String answerWord, String ownerLabel) {
+        JPanel panel = new PaperPanel(new BorderLayout(0, 8));
+
+        JLabel title = new JLabel(ownerLabel + "님의 스케치북  ·  제시어 [" + answerWord + "]", JLabel.CENTER);
+        title.setFont(new Font("맑은 고딕", Font.BOLD, 17));
+        title.setForeground(INK);
+
+        JPanel entries = new JPanel();
+        entries.setLayout(new BoxLayout(entries, BoxLayout.Y_AXIS));
+        entries.setBackground(new Color(246, 236, 205));
+        entries.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+
+        int pageCount = Math.max(imgs != null ? imgs.size() : 0, texts != null ? texts.size() : 0);
+        int width = Math.max(160, Math.min(420, centerCardPanel.getWidth() - 85));
+
+        for (int page = 0; page < pageCount; page++) {
+            boolean drawing = page % 2 == 1;
+            BufferedImage img = (imgs != null && page < imgs.size()) ? imgs.get(page) : null;
+            String text = (texts != null && page < texts.size()) ? texts.get(page) : null;
+
+            JPanel row = new JPanel(new FlowLayout(drawing ? FlowLayout.RIGHT : FlowLayout.LEFT, 0, 0));
+            row.setOpaque(false);
+            JPanel bubble = new JPanel(new BorderLayout(0, 5));
+            bubble.setBackground(new Color(255, 250, 233));
+            bubble.setBorder(BorderFactory.createEmptyBorder(9, 12, 9, 12));
+
+            List<String> authors = book.getAuthorNames();
+            String authorName = (authors != null && page < authors.size()) ? authors.get(page) : "";
+            JLabel author = new JLabel(authorName);
+            author.setForeground(INK);
+            bubble.add(author, BorderLayout.NORTH);
+
+            if (drawing && img != null) {
+                int height = Math.max(1, (int) ((double) width * img.getHeight() / img.getWidth()));
+                bubble.add(new JLabel(new ImageIcon(img.getScaledInstance(width, height, Image.SCALE_SMOOTH))),
+                        BorderLayout.CENTER);
+            } else {
+                JTextArea ta = new JTextArea(text == null || text.trim().isEmpty() ? "(미입력)" : text);
+                ta.setEditable(false);
+                ta.setLineWrap(true);
+                ta.setWrapStyleWord(true);
+                ta.setOpaque(false);
+                ta.setFont(new Font("맑은 고딕", Font.BOLD, 18));
+                ta.setForeground(INK);
+                ta.setSize(width, Short.MAX_VALUE);
+                ta.setPreferredSize(new Dimension(width, Math.max(32, ta.getPreferredSize().height)));
+                bubble.add(ta, BorderLayout.CENTER);
+            }
+
+            row.add(bubble);
+            row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+            entries.add(row);
+            entries.add(Box.createVerticalStrut(12));
+        }
+
+        JScrollPane scroll = new JScrollPane(entries, JScrollPane.VERTICAL_SCROLLBAR_ALWAYS,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.getVerticalScrollBar().setUnitIncrement(20);
+        SwingUtilities.invokeLater(() -> scroll.getVerticalScrollBar().setValue(0));
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(scroll, BorderLayout.CENTER);
+        return panel;
     }
 
     private void showResultPage(int bookIdx, int pageIdx) {
@@ -851,56 +930,24 @@ public class ClientEx extends JFrame {
             wordLabel.setForeground(INK);
         }
 
-        JPanel slideViewPanel = new PaperPanel(new BorderLayout(0, 8));
-        JLabel slideInfoLabel = new JLabel(
-                "제시어 [" + answerWord + "]  ·  페이지 " + (safePageIdx + 1) + " / " + pageCount,
-                JLabel.CENTER);
-        slideInfoLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
-        slideInfoLabel.setForeground(new Color(0, 102, 204));
-
-        JPanel drawArea = new JPanel(new BorderLayout()) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
-                if (pageImg != null) {
-                    double scale = Math.min((double) getWidth() / Math.max(1, pageImg.getWidth()),
-                            (double) getHeight() / Math.max(1, pageImg.getHeight()));
-                    int w = (int) (pageImg.getWidth() * scale);
-                    int h = (int) (pageImg.getHeight() * scale);
-                    g.drawImage(pageImg, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, this);
-                } else if (!pageText.isEmpty()) {
-                    g.setColor(INK);
-                    g.setFont(new Font("SansSerif", Font.BOLD, 24));
-                    FontMetrics fm = g.getFontMetrics();
-                    int y = 80;
-                    for (String line : pageText.split("\n", -1)) {
-                        g.drawString(line, 50, y);
-                        y += fm.getHeight();
-                    }
-                }
-            }
-        };
-        drawArea.setOpaque(false);
-
-        slideViewPanel.add(slideInfoLabel, BorderLayout.NORTH);
-        slideViewPanel.add(drawArea, BorderLayout.CENTER);
+        JPanel slideViewPanel = buildFullHistoryPanel(book, imgs, texts, answerWord, ownerLabel);
 
         centerCardPanel.removeAll();
         centerCardPanel.add(slideViewPanel, "RESULT_VIEW");
         cardLayout.show(centerCardPanel, "RESULT_VIEW");
 
         if (prevPageButton != null) {
-            prevPageButton.setEnabled(safePageIdx > 0);
+            prevPageButton.setVisible(false);
         }
         if (nextPageButton != null) {
-            nextPageButton.setEnabled(safePageIdx < pageCount - 1);
+            nextPageButton.setVisible(false);
         }
         if (resultPageCounterLabel != null) {
-            resultPageCounterLabel.setText((safePageIdx + 1) + " / " + pageCount);
+            resultPageCounterLabel.setText("전체 " + pageCount + "장");
         }
         if (infoLabel != null) {
             infoLabel.setText("<html><center>결과 열람<br>[" + answerWord + "]<br>"
-                    + (safePageIdx + 1) + " / " + pageCount + "</center></html>");
+                    + "전체 " + pageCount + "장</center></html>");
         }
 
         centerCardPanel.revalidate();
@@ -953,7 +1000,7 @@ public class ClientEx extends JFrame {
         JPanel row = new JPanel(new FlowLayout(drawing?FlowLayout.RIGHT:FlowLayout.LEFT,0,0)); row.setOpaque(false);
         JPanel bubble = new JPanel(new BorderLayout(0,5)); bubble.setBackground(new Color(255,250,233));
         bubble.setBorder(BorderFactory.createEmptyBorder(9,12,9,12));
-        JLabel author=new JLabel(msg.getAuthorName()+" · "+(drawing?"그림":page==0?"최초 제시어":"추측")); author.setForeground(INK); bubble.add(author,BorderLayout.NORTH);
+        JLabel author=new JLabel(msg.getAuthorName()); author.setForeground(INK); bubble.add(author,BorderLayout.NORTH);
         int width=Math.max(160,Math.min(420,centerCardPanel.getWidth()-85));
         if(drawing && img!=null) {
             int height=Math.max(1,(int)((double)width*img.getHeight()/img.getWidth()));

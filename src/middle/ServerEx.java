@@ -66,12 +66,15 @@ public class ServerEx {
             List<ClientHandler> audience = new ArrayList<>(roster);
             int n = audience.size();
             lastResultBooks = new ArrayList<>();
-            for (ClientHandler c : audience) {
+            for (int bi = 0; bi < n; bi++) {
+                ClientHandler c = audience.get(bi);
                 String word = c.currentTextContents.isEmpty() ? "" : c.currentTextContents.get(0);
+                List<String> authors = new ArrayList<>();
+                for (int pi = 0; pi < c.currentBookPages.size(); pi++) authors.add(audience.get((bi + pi) % n).nickName);
                 lastResultBooks.add(new SketchResultBook(c.currentBookOwnerId,
                     findNickById(audience,c.currentBookOwnerId,c.nickName), word,
-                    c.currentBookPages,c.currentTextContents));
-                c.isReady=false; c.voteSubmitted=false; c.votedBookIndex=-1;
+                    c.currentBookPages,c.currentTextContents,authors));
+                c.isReady=false; c.voteSubmitted=false; c.votedBooks=new ArrayList<>();
             }
             timer.schedule(new TimerTask() {
                 int b=0,p=0;
@@ -246,12 +249,14 @@ public class ServerEx {
                 int bookCount = lastResultBooks.size();
                 counts = new int[bookCount];
                 for (ClientHandler c : snapshot) {
-                    if (c.votedBookIndex >= 0 && c.votedBookIndex < bookCount) {
-                        counts[c.votedBookIndex]++;
+                    for (int vb : c.votedBooks) {
+                        if (vb >= 0 && vb < bookCount) {
+                            counts[vb]++;
+                        }
                     }
                 }
 
-                int maxVotes = -1;
+                int maxVotes = 0;
                 for (int v : counts) {
                     if (v > maxVotes) {
                         maxVotes = v;
@@ -260,7 +265,7 @@ public class ServerEx {
 
                 winners = new ArrayList<>();
                 for (int i = 0; i < bookCount; i++) {
-                    if (counts[i] == maxVotes) {
+                    if (maxVotes > 0 && counts[i] == maxVotes) {
                         winners.add(i);
                     }
                 }
@@ -268,7 +273,7 @@ public class ServerEx {
                 for (ClientHandler c : clients) {
                     c.isReady = false;
                     c.readyToSwap = false;
-                    c.votedBookIndex = -1;
+                    c.votedBooks = new ArrayList<>();
                     c.voteSubmitted = false;
                 }
             }
@@ -306,7 +311,7 @@ public class ServerEx {
         private String currentBookOwnerId;
         private boolean isReady = false;
         private boolean readyToSwap = false;
-        private int votedBookIndex=-1;
+        private List<Integer> votedBooks=new ArrayList<>();
         private boolean voteSubmitted=false;
         public boolean isSlideReady = false;
 
@@ -468,18 +473,26 @@ public class ServerEx {
                             startHistory(this);
                         } else if (msgStr.startsWith("VOTE_SUBMIT:")) {
                             try {
-                                int chosenIdx = Integer.parseInt(msgStr.substring(12).trim());
+                                List<Integer> chosen = new ArrayList<>();
+                                for (String part : msgStr.substring(12).split(",")) {
+                                    if (part.trim().isEmpty()) continue;
+                                    int v = Integer.parseInt(part.trim());
+                                    if (!chosen.contains(v)) chosen.add(v);
+                                }
                                 boolean accepted = false;
                                 synchronized (clients) {
-                                    if (votingInProgress && !this.voteSubmitted
-                                            && chosenIdx >= 0 && chosenIdx < lastResultBooks.size()) {
-                                        this.votedBookIndex = chosenIdx;
+                                    boolean valid = true;
+                                    for (int v : chosen) {
+                                        if (v < 0 || v >= lastResultBooks.size()) valid = false;
+                                    }
+                                    if (votingInProgress && !this.voteSubmitted && valid) {
+                                        this.votedBooks = chosen;
                                         this.voteSubmitted = true;
                                         accepted = true;
                                     }
                                 }
                                 if (accepted) {
-                                    System.out.println("[투표 완료] " + nickName + " -> " + (chosenIdx + 1) + "번 히스토리");
+                                    System.out.println("[투표 완료] " + nickName + " -> " + chosen);
                                     ServerEx.checkAndBroadcastVoteProgress();
                                 }
                             } catch (NumberFormatException ignored) {
