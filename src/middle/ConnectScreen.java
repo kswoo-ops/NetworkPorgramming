@@ -72,7 +72,7 @@ public class ConnectScreen extends JFrame {
         buttons.add(startButton);
 
         startButton.setPreferredSize(new Dimension(280, 46));
-        startButton.addActionListener(e -> tryConnect());
+        GameAudio.onClick(startButton, e -> tryConnect());
 
         messageLabel.setForeground(CHALK);
         messageLabel.setFont(new Font("맑은 고딕", Font.PLAIN, 12));
@@ -237,7 +237,7 @@ public class ConnectScreen extends JFrame {
 
             if ("JOIN_OK".equals(response)) {
                 SwingUtilities.invokeLater(() ->
-                        new LobbyScreen(socket, out, in, nick).setVisible(true));
+                        new RoomListScreen(socket, out, in, nick).setVisible(true));
             } else {
                 socket.close();
                 fail(response instanceof String && ((String) response).startsWith("JOIN_FAIL:")

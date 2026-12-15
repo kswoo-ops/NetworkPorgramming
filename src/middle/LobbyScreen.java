@@ -24,6 +24,7 @@ public class LobbyScreen extends JFrame {
     private final ObjectOutputStream out;
     private final ObjectInputStream in;
     private final String myName;
+    private final String roomName;
     private boolean isReady = false;
     private String hostName = null;
     private List<String> lastNames = new ArrayList<>();
@@ -38,10 +39,15 @@ public class LobbyScreen extends JFrame {
     private final JButton readyButton = new JButton("출석하기");
 
     public LobbyScreen(Socket socket, ObjectOutputStream out, ObjectInputStream in, String myName) {
+        this(socket, out, in, myName, "교실");
+    }
+
+    public LobbyScreen(Socket socket, ObjectOutputStream out, ObjectInputStream in, String myName, String roomName) {
         this.socket = socket;
         this.out = out;
         this.in = in;
         this.myName = myName;
+        this.roomName = roomName;
 
         setTitle("마법소녀 - 교실 대기실 (" + myName + ")");
         setSize(900, 530);
@@ -53,10 +59,14 @@ public class LobbyScreen extends JFrame {
         background.setBorder(BorderFactory.createEmptyBorder(18, 20, 20, 20));
         setContentPane(background);
 
-        JLabel heading = new JLabel("마법소녀 교실  ·  수업 준비 시간", SwingConstants.CENTER);
+        JLabel heading = new JLabel(roomName + "  ·  수업 준비 시간", SwingConstants.CENTER);
         heading.setFont(new Font("맑은 고딕", Font.BOLD, 23));
         heading.setForeground(CHALK);
-        background.add(heading, BorderLayout.NORTH);
+        JPanel header = new JPanel(new BorderLayout()); header.setOpaque(false);
+        JButton leave = new JButton("방 목록으로"); styleButton(leave);
+        GameAudio.onClick(leave, e -> send("LEAVE_ROOM"));
+        header.add(heading, BorderLayout.CENTER); header.add(leave, BorderLayout.EAST);
+        background.add(header, BorderLayout.NORTH);
         background.add(buildLeftPanel(), BorderLayout.WEST);
         background.add(buildRightPanel(), BorderLayout.CENTER);
 
@@ -140,7 +150,7 @@ public class LobbyScreen extends JFrame {
         styleButton(sendButton);
         chatInput.add(chatField, BorderLayout.CENTER);
         chatInput.add(sendButton, BorderLayout.EAST);
-        sendButton.addActionListener(e -> sendChat());
+        GameAudio.onClick(sendButton, e -> sendChat());
         chatField.addActionListener(e -> sendChat());
 
         JPanel center = new JPanel(new BorderLayout(0, 8));
@@ -154,7 +164,7 @@ public class LobbyScreen extends JFrame {
         statusLabel.setForeground(INK);
         readyButton.setPreferredSize(new Dimension(150, 44));
         styleButton(readyButton);
-        readyButton.addActionListener(e -> onMainButton());
+        GameAudio.onClick(readyButton, e -> onMainButton());
         bottom.add(statusLabel, BorderLayout.CENTER);
         bottom.add(readyButton, BorderLayout.EAST);
 
@@ -224,7 +234,10 @@ public class LobbyScreen extends JFrame {
     private void handleMessage(Object obj) {
         if (obj instanceof String) {
             String line = (String) obj;
-            if (line.startsWith("USERS:")) {
+            if ("ROOM_LEFT".equals(line)) {
+                running = false;
+                SwingUtilities.invokeLater(() -> { dispose(); new RoomListScreen(socket,out,in,myName).setVisible(true); });
+            } else if (line.startsWith("USERS:")) {
                 updateUsers(line.substring(6));
             } else if (line.startsWith("HOST:")) {
                 String host = line.substring(5);
@@ -251,7 +264,7 @@ public class LobbyScreen extends JFrame {
                 running = false;
                 SwingUtilities.invokeLater(() -> {
                     dispose();
-                    ClientEx gameScreen = new ClientEx(socket, out, in, myName);
+                    ClientEx gameScreen = new ClientEx(socket, out, in, myName, roomName);
                     gameScreen.handleGameStart(msg);
                     gameScreen.setVisible(true);
                 });
