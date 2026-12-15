@@ -29,6 +29,7 @@ public class ClientEx extends JFrame {
     private Socket socket;                  // 대기실에서 전달받을 소켓
     private ObjectOutputStream out;         // 대기실에서 전달받을 출력 스트림
     private ObjectInputStream in;           // 대기실에서 전달받을 입력 스트림
+    private String roomName = "교실";
     private String myNick;                  // 내 닉네임
     private volatile boolean listening = true;
     private volatile boolean returningToLobby = false;
@@ -56,6 +57,7 @@ public class ClientEx extends JFrame {
     private JButton passButton;
     private JPanel palettePanel, toolsPanel, brushPanel;
     private JTextField guessField = new JTextField();
+    private boolean autoSubmitting;
     private long deadline;
     private int totalRounds;
     private final Timer roundTimer = new Timer(100, e -> tick());
@@ -70,6 +72,7 @@ public class ClientEx extends JFrame {
     private JScrollPane historyScroll;
     private JLabel historyTitle;
     private int historyBook = -1;
+    private JPanel historyFooter;
     private List<SketchResultBook> resultBooks = new ArrayList<>();
     private List<List<BufferedImage>> decodedResultImages = new ArrayList<>();
     private int selectedBookIndex = 0;
@@ -120,6 +123,11 @@ public class ClientEx extends JFrame {
     // 기존 생성자 (서버 연동용)
     public ClientEx(Socket socket, ObjectOutputStream out,
                     ObjectInputStream in, String myNick) {
+        this(socket,out,in,myNick,"교실");
+    }
+
+    public ClientEx(Socket socket, ObjectOutputStream out, ObjectInputStream in, String myNick, String roomName) {
+        this.roomName = roomName;
         this.socket = socket;
         this.out = out;
         this.in = in;
@@ -182,6 +190,7 @@ public class ClientEx extends JFrame {
             button.setFocusPainted(false);
             button.setToolTipText(String.format("#%06X", color.getRGB() & 0xffffff));
             button.addActionListener(e -> {
+                GameAudio.submit();
                 penColor = color;
                 erasing = false;
                 currentDrawColor = color;
@@ -202,18 +211,38 @@ public class ClientEx extends JFrame {
         updateInfoLabel();
         board.add(infoLabel, "info");
 
+        JButton bgmButton = new JButton(new SpeakerIcon(GameAudio.isBgmMuted()));
+        bgmButton.setBorder(BorderFactory.createEmptyBorder());
+        bgmButton.setOpaque(false);
+        bgmButton.setContentAreaFilled(false);
+        bgmButton.setFocusPainted(false);
+        bgmButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        bgmButton.setHorizontalAlignment(SwingConstants.CENTER);
+        bgmButton.setToolTipText(GameAudio.isBgmMuted() ? "배경음악 켜기" : "배경음악 끄기");
+        bgmButton.getAccessibleContext().setAccessibleName(bgmButton.getToolTipText());
+        bgmButton.addActionListener(e -> {
+            GameAudio.submit();
+            GameAudio.setBgmMuted(!GameAudio.isBgmMuted());
+            bgmButton.setIcon(new SpeakerIcon(GameAudio.isBgmMuted()));
+            bgmButton.setToolTipText(GameAudio.isBgmMuted() ? "배경음악 켜기" : "배경음악 끄기");
+            bgmButton.getAccessibleContext().setAccessibleName(bgmButton.getToolTipText());
+        });
+        board.add(bgmButton, "bgm");
+
         // 오른쪽 위: 펜/지우개. 오른쪽 아래는 칠판 장식 전용으로 비워 둠.
         JPanel rightTools = new PaperPanel(new GridLayout(2, 1, 0, 5));
-        JButton pen = new JButton("펜");
-        JButton eraser = new JButton("지우개");
+        JButton pen = new PaperButton("펜");
+        JButton eraser = new PaperButton("지우개");
         styleButton(pen);
         styleButton(eraser);
         pen.addActionListener(e -> {
+            GameAudio.submit();
             erasing = false;
             currentDrawColor = penColor;
             updateBrush();
         });
         eraser.addActionListener(e -> {
+            GameAudio.submit();
             erasing = true;
             currentDrawColor = Color.WHITE;
             updateBrush();
@@ -238,7 +267,7 @@ public class ClientEx extends JFrame {
             updateBrush();
         });
 
-        passButton = new JButton("제출");
+        passButton = new PaperButton("제출");
         passButton.setEnabled(false);
         styleButton(passButton);
 
@@ -288,12 +317,12 @@ public class ClientEx extends JFrame {
         prevPageButton.setEnabled(false);
         nextPageButton.setEnabled(false);
 
-        prevPageButton.addActionListener(e -> {
+        GameAudio.onClick(prevPageButton, e -> {
             if (isResultMode && selectedResultPageIndex > 0) {
                 showResultPage(selectedBookIndex, selectedResultPageIndex - 1);
             }
         });
-        nextPageButton.addActionListener(e -> {
+        GameAudio.onClick(nextPageButton, e -> {
             if (isResultMode) {
                 showResultPage(selectedBookIndex, selectedResultPageIndex + 1);
             }
@@ -316,8 +345,8 @@ public class ClientEx extends JFrame {
         styleButton(voteCompleteButton);
         voteCompleteButton.setEnabled(false);
 
-        voteSelectButton.addActionListener(e -> selectCurrentBookVote());
-        voteCompleteButton.addActionListener(e -> submitMyVote());
+        GameAudio.onClick(voteSelectButton, e -> selectCurrentBookVote());
+        GameAudio.onClick(voteCompleteButton, e -> submitMyVote());
 
         votePanel.add(voteStatusLabel);
         votePanel.add(voteSelectButton);
@@ -357,6 +386,7 @@ public class ClientEx extends JFrame {
             if (!isGameStarted || isWaitingForSwap || isResultMode) {
                 return;
             }
+            if (!autoSubmitting) GameAudio.submit();
             if (out != null) {
                 try {
                     syncCurrentPageComponent();
@@ -421,6 +451,8 @@ public class ClientEx extends JFrame {
         }
 
         totalRounds = msg.getTotalRounds();
+        GameAudio.changeStage();
+        GameAudio.startBgm();
         startRound(msg.getDeadline());
     }
 
@@ -435,7 +467,7 @@ public class ClientEx extends JFrame {
         roundStatus.setText("");
         clockPanel.setVisible(true);
         if (!draw) guessField.requestFocusInWindow();
-        updateUIState(); roundTimer.restart(); clockPanel.repaint();
+        updateInfoLabel(); updateUIState(); roundTimer.restart(); clockPanel.repaint();
     }
     private void tick() {
         clockPanel.repaint();
@@ -443,7 +475,11 @@ public class ClientEx extends JFrame {
         roundStatus.setText(String.format("라운드 %d / %d  |  %02d:%02d", myCurrentWriteIndex+1, Math.max(1,totalRounds), seconds/60, seconds%60));
         if (System.currentTimeMillis() >= deadline) {
             roundTimer.stop();
-            if (passButton.isEnabled()) passButton.doClick(0);
+            if (passButton.isEnabled()) {
+                autoSubmitting = true;
+                try { passButton.doClick(0); }
+                finally { autoSubmitting = false; }
+            }
         }
     }
 
@@ -542,7 +578,10 @@ public class ClientEx extends JFrame {
                                     clockPanel.setVisible(false);
                                     wordLabel.setText("결과 감상 중");
                                     roundStatus.setText("재생 대기 중");
-                                } else startRound(msg.getDeadline());
+                                } else {
+                                    GameAudio.changeStage();
+                                    startRound(msg.getDeadline());
+                                }
                             });
                         } else if ("HISTORY_READY".equals(msg.getType())) {
                             SwingUtilities.invokeLater(() -> showHistoryReady(msg.isCompleted()));
@@ -550,9 +589,11 @@ public class ClientEx extends JFrame {
                             byte[] bytes = msg.getSinglePageData();
                             BufferedImage img = bytes == null || bytes.length == 0 ? null : ImageIO.read(new ByteArrayInputStream(bytes));
                             SwingUtilities.invokeLater(() -> appendHistory(img, msg));
+                        } else if ("HISTORY_BOOK_END".equals(msg.getType())) {
+                            SwingUtilities.invokeLater(() -> showNextHistoryButton(msg));
                         } else if ("GAME_ABORT".equals(msg.getType())) {
                             listening = false; returningToLobby = true;
-                            SwingUtilities.invokeLater(() -> { roundTimer.stop(); JOptionPane.showMessageDialog(this, "참가자 연결 종료: 게임 중단"); returnToLobby(); });
+                            SwingUtilities.invokeLater(() -> { roundTimer.stop(); GameAudio.stopBgm(); JOptionPane.showMessageDialog(this, "참가자 연결 종료: 게임 중단"); returnToLobby(); });
                         } else if ("GAME_RESULTS".equals(msg.getType())) {
                             List<SketchResultBook> books = msg.getResultBooks();
                             SwingUtilities.invokeLater(() -> {
@@ -570,9 +611,11 @@ public class ClientEx extends JFrame {
                     }
                 }
             } catch (EOFException e) {
+                GameAudio.stopBgm();
                 System.out.println("서버와의 연결이 종료되었습니다 (EOF).");
             } catch (Exception e) {
                 if (listening && !returningToLobby) {
+                    GameAudio.stopBgm();
                     System.out.println("서버와의 연결이 끊어졌습니다. 디버깅");
                     e.printStackTrace();
                 }
@@ -681,49 +724,86 @@ public class ClientEx extends JFrame {
 
     private void handleVoteResult(List<Integer> winners, int[] counts) {
         isVoteFinished = true;
-        winnerBookIndices = winners != null ? new ArrayList<>(winners) : new ArrayList<>();
+        winnerBookIndices = new ArrayList<>();
+        if (winners != null) {
+            for (Integer idx : winners) {
+                if (idx != null && idx >= 0 && idx < resultBooks.size()
+                        && !winnerBookIndices.contains(idx)) winnerBookIndices.add(idx);
+            }
+        }
         finalVoteCounts = counts != null ? counts : new int[resultBooks.size()];
-
-        if (!winnerBookIndices.isEmpty()) {
-            int firstWinner = winnerBookIndices.get(0);
-            if (firstWinner >= 0 && firstWinner < resultBooks.size()) {
-                selectedBookIndex = firstWinner;
-                selectedResultPageIndex = 0;
-            }
-        }
-
-        buildResultBookButtons();
-        showResultPage(selectedBookIndex, selectedResultPageIndex);
-        updateVoteControls();
+        roundTimer.stop();
+        controlPanel.setVisible(false);
         updateUIState();
+        showWinnerHistory(0);
+    }
 
-        StringBuilder summary = new StringBuilder();
-        for (int idx : winnerBookIndices) {
-            if (idx >= 0 && idx < resultBooks.size()) {
-                SketchResultBook b = resultBooks.get(idx);
-                int vCount = (idx < finalVoteCounts.length) ? finalVoteCounts[idx] : 0;
-                if (summary.length() > 0) {
-                    summary.append(", ");
-                }
-                summary.append("[").append(b.getSecretWord()).append("] (시작: ")
-                        .append(b.getOwnerName()).append(", ").append(vCount).append("표)");
+    // 팝업 대신 1등의 전체 히스토리를 다시 열람한다.
+    private void showWinnerHistory(int winnerPosition) {
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        panel.setOpaque(false);
+        JPanel footer = new PaperPanel(new BorderLayout(8, 0));
+        JButton lobbyButton = new JButton("로비로 이동");
+        styleButton(lobbyButton);
+        GameAudio.onClick(lobbyButton, e -> {
+            lobbyButton.setEnabled(false);
+            returnToLobby();
+        });
+        footer.add(lobbyButton, BorderLayout.EAST);
+        wordLabel.setForeground(new Color(153, 85, 0));
+        roundStatus.setText("투표 종료 · 히스토리를 감상한 뒤 로비로 이동하세요");
+
+        if (winnerBookIndices.isEmpty()) {
+            wordLabel.setText("투표 종료");
+            infoLabel.setText("투표 종료");
+            JPanel empty = new PaperPanel(new BorderLayout());
+            empty.add(new JLabel("선정된 1등 히스토리가 없습니다.", JLabel.CENTER), BorderLayout.CENTER);
+            panel.add(empty, BorderLayout.CENTER);
+        } else {
+            int position = Math.max(0, Math.min(winnerBookIndices.size() - 1, winnerPosition));
+            int bookIndex = winnerBookIndices.get(position);
+            SketchResultBook book = resultBooks.get(bookIndex);
+            int votes = bookIndex < finalVoteCounts.length ? finalVoteCounts[bookIndex] : 0;
+            String word = book.getSecretWord() == null || book.getSecretWord().isEmpty()
+                    ? "미상" : book.getSecretWord();
+            String owner = book.getOwnerName() == null ? "참가자" : book.getOwnerName();
+            boolean tied = winnerBookIndices.size() > 1;
+            wordLabel.setText("투표를 가장 많이 받은 주제 - " + votes + "표");
+            infoLabel.setText("<html><center>1등 히스토리<br>" + (position + 1)
+                    + " / " + winnerBookIndices.size() + "</center></html>");
+            panel.add(buildFullHistoryPanel(book, decodedResultImages.get(bookIndex),
+                    book.getTextContents(), word, owner), BorderLayout.CENTER);
+            if (tied) {
+                JPanel navigation = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+                navigation.setOpaque(false);
+                JButton previous = new JButton("◀ 이전");
+                JButton next = new JButton("다음 ▶");
+                styleButton(previous); styleButton(next);
+                previous.setEnabled(position > 0);
+                next.setEnabled(position + 1 < winnerBookIndices.size());
+                GameAudio.onClick(previous, e -> showWinnerHistory(position - 1));
+                GameAudio.onClick(next, e -> showWinnerHistory(position + 1));
+                navigation.add(previous);
+                navigation.add(new JLabel((position + 1) + " / " + winnerBookIndices.size()));
+                navigation.add(next);
+                footer.add(navigation, BorderLayout.CENTER);
             }
         }
-
-        String announcement = summary.length() > 0
-                ? "🏆 투표 종료! 1등 히스토리: " + summary + "\n\n확인을 누르면 대기실로 돌아갑니다."
-                : "🏆 투표가 종료되었습니다!\n\n확인을 누르면 대기실로 돌아갑니다.";
-
-        JOptionPane.showMessageDialog(this, announcement, "최종 1등 발표", JOptionPane.INFORMATION_MESSAGE);
-        returnToLobby();
+        panel.add(footer, BorderLayout.SOUTH);
+        centerCardPanel.removeAll();
+        centerCardPanel.add(panel, "WINNER_VIEW");
+        cardLayout.show(centerCardPanel, "WINNER_VIEW");
+        getContentPane().revalidate();
+        getContentPane().repaint();
     }
 
     private void returnToLobby() {
+        GameAudio.stopBgm();
         disposeCurrentGraphics();
         dispose();
 
         if (socket != null && out != null && in != null) {
-            LobbyScreen lobby = new LobbyScreen(socket, out, in, myNick);
+            LobbyScreen lobby = new LobbyScreen(socket, out, in, myNick, roomName);
             lobby.setVisible(true);
         }
     }
@@ -802,7 +882,7 @@ public class ClientEx extends JFrame {
                 btn.setBackground(new Color(210, 232, 199));
             }
 
-            btn.addActionListener(e -> {
+            GameAudio.onClick(btn, e -> {
                 selectedBookIndex = bookIdx;
                 selectedResultPageIndex = 0;
                 buildResultBookButtons();
@@ -967,7 +1047,7 @@ public class ClientEx extends JFrame {
         JButton play = new JButton("▶ 재생");
         styleButton(play); play.setPreferredSize(new Dimension(160,55));
         play.setEnabled(canPlay);
-        play.addActionListener(e -> {
+        GameAudio.onClick(play, e -> {
             try {
                 synchronized(out) {out.writeObject("PLAY_HISTORY");out.flush();out.reset();}
                 play.setEnabled(false); hint.setText("재생 준비 중...");
@@ -992,6 +1072,9 @@ public class ClientEx extends JFrame {
             historyScroll = new JScrollPane(historyEntries, JScrollPane.VERTICAL_SCROLLBAR_ALWAYS,JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
             historyScroll.getVerticalScrollBar().setUnitIncrement(20);
             panel.add(historyTitle,BorderLayout.NORTH); panel.add(historyScroll,BorderLayout.CENTER);
+            historyFooter = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+            historyFooter.setOpaque(false);
+            panel.add(historyFooter, BorderLayout.SOUTH);
             centerCardPanel.removeAll(); centerCardPanel.add(panel,"HISTORY_VIEW"); cardLayout.show(centerCardPanel,"HISTORY_VIEW");
         }
         wordLabel.setText("스케치북 "+(book+1)+" / "+msg.getTotalRounds());
@@ -1016,6 +1099,40 @@ public class ClientEx extends JFrame {
         centerCardPanel.revalidate();historyEntries.revalidate();centerCardPanel.repaint();
         JScrollPane current=historyScroll;
         SwingUtilities.invokeLater(() -> {current.validate();JScrollBar bar=current.getVerticalScrollBar();bar.setValue(bar.getMaximum());});
+    }
+
+    private void showNextHistoryButton(SketchMessage msg) {
+        if (returningToLobby || isResultMode || historyFooter == null
+                || historyBook != msg.getSlideBookIndex()) return;
+        historyFooter.removeAll();
+        if (msg.isCompleted()) {
+            JButton next = new JButton("다음 주제로 ▶");
+            styleButton(next);
+            final int finishedBook = historyBook;
+            GameAudio.onClick(next, e -> {
+                next.setEnabled(false);
+                try {
+                    synchronized (out) {
+                        out.writeObject("NEXT_HISTORY:" + finishedBook);
+                        out.flush(); out.reset();
+                    }
+                    roundStatus.setText("다음 주제 재생 준비 중");
+                } catch (IOException ex) {
+                    next.setEnabled(true);
+                    roundStatus.setText("전송 실패. 다시 시도하세요.");
+                }
+            });
+            historyFooter.add(next);
+            roundStatus.setText("다음 주제로 버튼을 눌러주세요");
+        } else {
+            JLabel waiting = new JLabel("방장이 다음 주제로 넘어가기를 기다리는 중");
+            waiting.setForeground(INK);
+            historyFooter.add(waiting);
+            roundStatus.setText("다음 주제 대기 중");
+        }
+        historyFooter.revalidate();
+        centerCardPanel.revalidate();
+        centerCardPanel.repaint();
     }
 
     private void disposeCurrentGraphics() {
@@ -1129,10 +1246,7 @@ public class ClientEx extends JFrame {
 
     private void updateInfoLabel() {
         if (infoLabel != null && !isResultMode) {
-            boolean isMyTurnPage = (viewingPageIndex == myCurrentWriteIndex);
-            String statusStr = isMyTurnPage ? "✍️ 내 작성 칸" : "👀 앞사람 기록 보기 중";
-            infoLabel.setText("<html><center>페이지 " + (viewingPageIndex + 1) + " / " + sketchBook.size() + "<br>"
-                    + statusStr + "</center></html>");
+            infoLabel.setText("라운드 " + (myCurrentWriteIndex + 1) + " / " + Math.max(1, totalRounds));
         }
     }
 
@@ -1203,10 +1317,14 @@ public class ClientEx extends JFrame {
         @Override
         public void doLayout() {
             Rectangle r = artwork();
+            place("bgm", r, .025, .065, .055, .065);
             place("info", r, .025, .15, .145, .09);
             place("palette", r, .035, .28, .135, .43);
             place("topic", r, .19, .15, .59, .075);
-            place("canvas", r, .19, .235, .59, .51);
+            // 히스토리 재생 중에는 숨겨진 하단 조작 영역 일부까지 확장한다.
+            boolean historyPlaying = historyBook >= 0 && !isResultMode
+                    && controlPanel != null && !controlPanel.isVisible();
+            place("canvas", r, .19, .235, .59, (historyPlaying || isVoteFinished) ? .61 : .51);
             place("controls", r, .19, .755, .59, .15);
             place("tools", r, .81, .24, .16, .19);
             place("clock", r, .83, .08, .12, .15);
@@ -1308,10 +1426,68 @@ public class ClientEx extends JFrame {
         }
     }
 
+    // 같은 크기의 벡터 아이콘을 사용하여 음소거 전환 시 배치가 변하지 않는다.
+    private static final class SpeakerIcon implements Icon {
+        private final boolean muted;
+
+        SpeakerIcon(boolean muted) { this.muted = muted; }
+        public int getIconWidth() { return 30; }
+        public int getIconHeight() { return 30; }
+
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D gg = (Graphics2D) g.create();
+            gg.translate(x, y);
+            gg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            gg.setColor(new Color(255, 246, 219));
+            gg.fillPolygon(new int[]{2, 8, 15, 15, 8, 2},
+                    new int[]{11, 11, 5, 25, 19, 19}, 6);
+            gg.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            if (muted) {
+                gg.drawLine(20, 11, 28, 19);
+                gg.drawLine(28, 11, 20, 19);
+            } else {
+                gg.drawArc(12, 9, 12, 12, -45, 90);
+                gg.drawArc(8, 3, 22, 24, -45, 90);
+            }
+            gg.dispose();
+        }
+    }
+
+    // 기존 PaperPanel의 종이 질감을 버튼에도 적용한다.
+    private class PaperButton extends JButton {
+        PaperButton(String text) {
+            super(text);
+            setOpaque(false);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setRolloverEnabled(true);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D gg = (Graphics2D) g.create();
+            gg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            java.awt.geom.RoundRectangle2D shape = new java.awt.geom.RoundRectangle2D.Float(
+                    1, 1, Math.max(0, getWidth()-3), Math.max(0, getHeight()-3), 12, 12);
+            Color color = !isEnabled() ? new Color(194, 184, 153)
+                    : getModel().isPressed() ? new Color(215, 181, 109)
+                    : getModel().isRollover() ? new Color(251, 228, 168)
+                    : new Color(236, 205, 135);
+            gg.setColor(color);
+            gg.fill(shape);
+            gg.setPaint(new TexturePaint(grain, new Rectangle(0, 0, 128, 128)));
+            gg.fill(shape);
+            gg.setColor(EDGE);
+            gg.draw(shape);
+            gg.dispose();
+            super.paintComponent(g);
+        }
+    }
+
     private void styleButton(JButton button) {
         button.setFont(new Font("SansSerif", Font.BOLD, 13));
         button.setForeground(INK);
-        button.setBackground(new Color(250, 227, 230));
+        button.setBackground(button instanceof PaperButton ? new Color(236, 205, 135) : new Color(250, 227, 230));
         button.setFocusPainted(false);
         button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(EDGE),
                 BorderFactory.createEmptyBorder(7, 11, 7, 11)));

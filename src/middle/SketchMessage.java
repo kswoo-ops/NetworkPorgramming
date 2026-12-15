@@ -8,6 +8,9 @@ public class SketchMessage implements Serializable {
 
     private List<String> textContents;
     private String type;
+    private List<RoomInfo> roomList;
+    public List<RoomInfo> getRoomList(){return roomList;}
+    public void setRoomList(List<RoomInfo> v){roomList=v;}
     private long deadline;
     private int totalRounds;
     public long getDeadline(){return deadline;}
