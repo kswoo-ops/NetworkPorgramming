@@ -1,5 +1,7 @@
 package middle;
 
+import static middle.GameTheme.*;
+
 import javax.swing.*;
 import java.awt.*;
 import java.io.*;
@@ -8,13 +10,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class RoomListScreen extends JFrame {
-    private static final Color BOARD = new Color(35, 92, 66);
-    private static final Color PAPER = new Color(246, 236, 205);
-    private static final Color PAPER_LIGHT = new Color(255, 250, 233);
-    private static final Color PAPER_EDGE = new Color(194, 167, 113);
-    private static final Color INK = new Color(73, 58, 38);
-    private static final Color CHALK = new Color(249, 246, 225);
-    private static final Color SELECTED_BG = new Color(251, 224, 148);
 
     private final Socket socket;
     private final ObjectOutputStream out;
@@ -59,6 +54,7 @@ public class RoomListScreen extends JFrame {
         send("ROOM_LIST");
     }
 
+    // 방 목록 화면이랑 상단 버튼
     private JPanel buildRoomListPanel() {
         JPanel box = new JPanel(new BorderLayout(0, 10));
         box.setBackground(PAPER);
@@ -97,6 +93,7 @@ public class RoomListScreen extends JFrame {
         return box;
     }
 
+    // 아래 입장 버튼 부분
     private JPanel buildBottomPanel() {
         JPanel bottom = new JPanel(new BorderLayout(0, 8));
         bottom.setOpaque(false);
@@ -118,6 +115,7 @@ public class RoomListScreen extends JFrame {
         return bottom;
     }
 
+    // 방 생성 누르면 이름, 인원수 받기
     private void showCreateRoomDialog() {
         JDialog dialog = new JDialog(this, "마법소녀 - 방 생성", true);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
@@ -194,6 +192,7 @@ public class RoomListScreen extends JFrame {
         dialog.setVisible(true);
     }
 
+    // 선택한 방의 ID 서버로 보냄
     private void joinSelectedRoom() {
         if (selectedRoomId == null || selectedRoomId.isEmpty()) {
             statusLabel.setText("입장할 방을 먼저 선택하세요.");
@@ -204,41 +203,21 @@ public class RoomListScreen extends JFrame {
 
     private void send(Object obj) {
         try {
-            synchronized (out) {
-                out.writeObject(obj);
-                out.flush();
-                out.reset();
-            }
+            NetworkUtils.send(out, obj);
         } catch (IOException e) {
             SwingUtilities.invokeLater(() -> statusLabel.setText("서버로 요청을 보내지 못했습니다."));
         }
     }
 
     private void startReceiveThread() {
-        new Thread(() -> {
-            try {
-                Object obj;
-                while (running && (obj = in.readObject()) != null) {
-                    if (!running) {
-                        break;
-                    }
-                    handleMessage(obj);
-                }
-            } catch (Exception e) {
-                if (!running) {
-                    return;
-                }
-                e.printStackTrace();
-                SwingUtilities.invokeLater(() -> {
-                    if (!running) return;
-                    JOptionPane.showMessageDialog(this, "서버와의 연결이 끊어졌습니다.");
-                    dispose();
-                    new ConnectScreen().setVisible(true);
-                });
-            }
-        }, "roomlist-receive").start();
+        NetworkUtils.receive(in, () -> running, this::handleMessage, () -> {
+            JOptionPane.showMessageDialog(this, "서버와의 연결이 끊어졌습니다.");
+            dispose();
+            new ConnectScreen().setVisible(true);
+        }, "roomlist-receive");
     }
 
+    // 방 입장 성공하면 대기실로 이동
     private void handleMessage(Object obj) {
         if (obj instanceof String) {
             String line = (String) obj;
@@ -265,6 +244,7 @@ public class RoomListScreen extends JFrame {
         }
     }
 
+    // 서버에서 받은 방 목록 저장
     private void updateRooms(List<RoomInfo> list) {
         this.rooms = list != null ? new ArrayList<>(list) : new ArrayList<>();
         boolean stillExists = false;
@@ -280,6 +260,7 @@ public class RoomListScreen extends JFrame {
         refreshRoomListUI();
     }
 
+    // 방 목록 다시 그리기
     private void refreshRoomListUI() {
         roomListPanel.removeAll();
         if (rooms.isEmpty()) {
@@ -300,6 +281,7 @@ public class RoomListScreen extends JFrame {
         roomListPanel.repaint();
     }
 
+    // 방 하나 표시할 패널
     private JPanel makeRoomRow(RoomInfo room) {
         boolean isSelected = room.getRoomId().equals(selectedRoomId);
         JPanel row = new JPanel(new BorderLayout(10, 0));
@@ -338,14 +320,6 @@ public class RoomListScreen extends JFrame {
     }
 
     private static void styleButton(JButton button) {
-        button.setFont(new Font("맑은 고딕", Font.BOLD, 13));
-        button.setBackground(new Color(236, 205, 135));
-        button.setForeground(INK);
-        button.setFocusPainted(false);
-        button.setOpaque(true);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(PAPER_EDGE),
-                BorderFactory.createEmptyBorder(6, 12, 6, 12)));
+        GameTheme.styleLobbyButton(button, 13, 6, true);
     }
 }

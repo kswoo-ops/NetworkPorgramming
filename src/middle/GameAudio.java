@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Client-side audio. All audio I/O stays off the Swing event thread. */
+// 효과음, 브금 재생 처리하는 클래스
 public final class GameAudio {
     private static final String ROOT = "/middle/soundEffect/";
     private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor(r -> {
@@ -33,6 +33,7 @@ public final class GameAudio {
     public static void click() { play("click.wav"); }
     public static void submit() { play("submit.wav"); }
     public static boolean isBgmMuted() { return bgmMuted; }
+    // 음소거 켜고 끄기
     public static void setBgmMuted(boolean muted) {
         bgmMuted = muted;
         AUDIO.execute(() -> {
@@ -43,6 +44,7 @@ public final class GameAudio {
     }
     public static void changeStage() { play("changeStage.wav"); }
 
+    // 같은 효과음 다시 누르면 처음부터 재생
     private static void play(String name) {
         AUDIO.execute(() -> {
             Clip clip = effects.get(name);
@@ -57,6 +59,7 @@ public final class GameAudio {
         });
     }
 
+    // 게임 시작할 때 브금 반복 재생
     public static void startBgm() {
         AUDIO.execute(() -> {
             if (bgm != null && bgm.isOpen()) return;
@@ -71,6 +74,7 @@ public final class GameAudio {
         });
     }
 
+    // 로비로 돌아가면 브금 종료
     public static void stopBgm() {
         AUDIO.execute(() -> {
             if (bgm != null) {
@@ -81,6 +85,7 @@ public final class GameAudio {
         });
     }
 
+    // wav 파일 경로 찾아서 Clip 생성
     private static Clip open(String name) {
         Clip clip = null;
         try {

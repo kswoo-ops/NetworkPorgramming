@@ -4,6 +4,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
+// 게임 끝나고 보여줄 스케치북 정보
 public class SketchResultBook implements Serializable {
     private static final long serialVersionUID = 1L;
 
