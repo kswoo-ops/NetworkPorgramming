@@ -1,5 +1,7 @@
 package middle;
 
+import static middle.GameTheme.*;
+
 import javax.swing.*;
 import java.awt.*;
 import java.io.*;
@@ -8,17 +10,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class LobbyScreen extends JFrame {
-    // 칠판 + 오래된 출석부(종이) 테마
-    private static final Color BOARD = new Color(35, 92, 66);
-    private static final Color BOARD_DARK = new Color(24, 70, 51);
-    private static final Color PAPER = new Color(246, 236, 205);
-    private static final Color PAPER_LIGHT = new Color(255, 250, 233);
-    private static final Color PAPER_EDGE = new Color(194, 167, 113);
-    private static final Color INK = new Color(73, 58, 38);
-    private static final Color CHALK = new Color(249, 246, 225);
-    private static final Color READY_COLOR = new Color(210, 232, 199);
+    // 칠판이랑 종이 느낌 색상
     private static final Color WAIT_COLOR = new Color(245, 226, 204);
-    private static final Color HOST_COLOR = new Color(251, 224, 148);
+    private static final Color HOST_COLOR = SELECTED_BG;
 
     private final Socket socket;
     private final ObjectOutputStream out;
@@ -84,16 +78,10 @@ public class LobbyScreen extends JFrame {
     }
 
     private static void styleButton(JButton button) {
-        button.setFont(new Font("맑은 고딕", Font.BOLD, 14));
-        button.setBackground(new Color(236, 205, 135));
-        button.setForeground(INK);
-        button.setFocusPainted(false);
-        button.setOpaque(true);
-        button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(PAPER_EDGE),
-                BorderFactory.createEmptyBorder(8, 12, 8, 12)));
+        GameTheme.styleLobbyButton(button, 14, 8, false);
     }
 
+    // 왼쪽 참가자 목록
     private JPanel buildLeftPanel() {
         JPanel left = paperPanel(new BorderLayout(0, 12));
         left.setPreferredSize(new Dimension(280, 0));
@@ -115,6 +103,7 @@ public class LobbyScreen extends JFrame {
         return left;
     }
 
+    // 오른쪽 채팅 및 준비 화면
     private JPanel buildRightPanel() {
         JPanel right = paperPanel(new BorderLayout(0, 12));
 
@@ -174,6 +163,7 @@ public class LobbyScreen extends JFrame {
         return right;
     }
 
+    // 방장이면 게임 시작, 아니면 준비
     private void onMainButton() {
         if (isHost()) send("START_GAME");
         else toggleReady();
@@ -187,6 +177,7 @@ public class LobbyScreen extends JFrame {
         send(isReady ? "PLAYER_UNREADY" : "PLAYER_READY");
     }
 
+    // 채팅 입력한 내용 전송
     private void sendChat() {
         String text = chatField.getText().trim();
         if (text.isEmpty()) return;
@@ -196,41 +187,21 @@ public class LobbyScreen extends JFrame {
 
     private void send(Object obj) {
         try {
-            synchronized (out) {
-                out.writeObject(obj);
-                out.flush();
-                out.reset();
-            }
+            NetworkUtils.send(out, obj);
         } catch (IOException e) {
             SwingUtilities.invokeLater(() -> statusLabel.setText("서버로 전송하지 못했습니다."));
         }
     }
 
     private void startReceiveThread() {
-        new Thread(() -> {
-            try {
-                Object obj;
-                while (running && (obj = in.readObject()) != null) {
-                    if (!running) {
-                        break;
-                    }
-                    handleMessage(obj);
-                }
-            } catch (Exception e) {
-                if (!running) {
-                    return;
-                }
-                e.printStackTrace();
-                SwingUtilities.invokeLater(() -> {
-                    if (!running) return;
-                    JOptionPane.showMessageDialog(this, "서버와의 연결이 끊어졌습니다.");
-                    dispose();
-                    new ConnectScreen().setVisible(true);
-                });
-            }
-        }, "lobby-receive").start();
+        NetworkUtils.receive(in, () -> running, this::handleMessage, () -> {
+            JOptionPane.showMessageDialog(this, "서버와의 연결이 끊어졌습니다.");
+            dispose();
+            new ConnectScreen().setVisible(true);
+        }, "lobby-receive");
     }
 
+    // 서버에서 온 메시지에 따라 화면 변경
     private void handleMessage(Object obj) {
         if (obj instanceof String) {
             String line = (String) obj;
@@ -272,6 +243,7 @@ public class LobbyScreen extends JFrame {
         }
     }
 
+    // 유저 이름이랑 준비 여부 분리해서 저장
     private void updateUsers(String body) {
         List<String> names = new ArrayList<>();
         List<Boolean> ready = new ArrayList<>();
@@ -290,6 +262,7 @@ public class LobbyScreen extends JFrame {
         });
     }
 
+    // 방장, 준비한 사람 표시 갱신
     private void refreshLobby() {
         userListPanel.removeAll();
         int totalCount = lastNames.size();
@@ -324,6 +297,7 @@ public class LobbyScreen extends JFrame {
         userListPanel.repaint();
     }
 
+    // 참가자 한 명 표시할 행
     private JPanel makeUserRow(String name, boolean ready, boolean host) {
         JPanel row = new JPanel(new BorderLayout(8, 0));
         row.setBackground(host ? HOST_COLOR : ready ? READY_COLOR : WAIT_COLOR);

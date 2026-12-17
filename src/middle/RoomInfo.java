@@ -1,5 +1,6 @@
 package middle;
 import java.io.Serializable;
+// 방 목록에서 보여줄 방 정보
 public class RoomInfo implements Serializable {
     private static final long serialVersionUID = 1L;
     private String roomId, roomName, hostName;

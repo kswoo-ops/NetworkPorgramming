@@ -1,6 +1,8 @@
 
 package middle;
 
+import static middle.GameTheme.*;
+
 import javax.swing.*;
 import javax.imageio.ImageIO;
 import java.awt.*;
@@ -13,14 +15,6 @@ public class ConnectScreen extends JFrame {
     private static final String DEFAULT_IP = "localhost";
     private static final String DEFAULT_PORT = "5000";
     private static final String LOGO_PATH = "logo.png";
-
-    private static final Color BOARD = new Color(35, 92, 66);
-    private static final Color PAPER = new Color(246, 236, 205);
-    private static final Color PAPER_LIGHT = new Color(255, 250, 233);
-    private static final Color PAPER_EDGE = new Color(194, 167, 113);
-    private static final Color INK = new Color(73, 58, 38);
-    private static final Color CHALK = new Color(249, 246, 225);
-    private static final Color GOLD = new Color(236, 205, 135);
 
     private final JTextField nickField = new JTextField(16);
     private final JTextField ipField = new JTextField(DEFAULT_IP, 16);
@@ -229,9 +223,7 @@ public class ConnectScreen extends JFrame {
             out.flush();
             ObjectInputStream in = new ObjectInputStream(socket.getInputStream());
 
-            out.writeObject("JOIN:" + nick);
-            out.flush();
-            out.reset();
+            NetworkUtils.send(out, "JOIN:" + nick);
 
             Object response = in.readObject();
 

@@ -25,6 +25,7 @@ public class ServerEx {
     private long deadline;
 
     private long generation;
+    // 제한시간 처리, 제출 안 한 사람은 빈 페이지로 넘김
     private void scheduleDeadline() {
         final long token = ++generation;
         timer.schedule(new TimerTask(){ public void run(){ synchronized(LOCK){
@@ -35,12 +36,14 @@ public class ServerEx {
             advance();
         }}}, 121000);
     }
+    // 시간초과 때 사용할 빈 그림
     private byte[] blankPage(){
         try { java.awt.image.BufferedImage img=new java.awt.image.BufferedImage(850,480,java.awt.image.BufferedImage.TYPE_INT_RGB);
             java.awt.Graphics2D g=img.createGraphics(); g.setColor(java.awt.Color.WHITE); g.fillRect(0,0,850,480); g.dispose();
             ByteArrayOutputStream b=new ByteArrayOutputStream(); javax.imageio.ImageIO.write(img,"png",b); return b.toByteArray();
         } catch(IOException e){return new byte[0];}
     }
+    // 전원 제출하면 스케치북 하나씩 돌리기
     private void advance(){
         for(ClientHandler c:roster) if(!c.readyToSwap) return;
         int n=roster.size();
@@ -67,6 +70,7 @@ public class ServerEx {
     private boolean playbackWaiting;
     private boolean nextHistoryWaiting;
     private int historyBookIndex;
+    // 방장이 재생 버튼 눌렀을 때
     private void startHistory(ClientHandler requester) {
         synchronized (LOCK) {
             if (!gameInProgress || !playbackWaiting || requester != host) return;
@@ -90,7 +94,7 @@ public class ServerEx {
         }
     }
 
-    // 호출자는 clients 잠금을 보유한다. 한 권씩 재생하고 방장의 요청을 기다린다.
+    // 한 권씩 재생하고 방장이 다음 주제 누를 때까지 대기
     private void playHistoryBook() {
         final long token = ++generation;
         final int b = historyBookIndex;
@@ -134,6 +138,7 @@ public class ServerEx {
         }, 0, 2500);
     }
 
+    // 방장 요청이 맞는지 확인하고 다음 책 재생
     private void nextHistory(ClientHandler requester, int finishedBook) {
         synchronized (LOCK) {
             if (!gameInProgress || !nextHistoryWaiting || requester != host
@@ -144,71 +149,45 @@ public class ServerEx {
         }
     }
 
-    private void sendLobbyStateTo(ClientHandler target) {
-        if (target == null || !target.joined) {
-            return;
+    // 대기실 사람 목록 문자열로 만들기
+    private String userListMessage() {
+        StringJoiner users = new StringJoiner(",", "USERS:", "");
+        for (ClientHandler c : clients) {
+            if (c.joined) users.add(c.nickName + "=" + (c.isReady ? "1" : "0"));
         }
-        String userListMsg;
-        String hostMsg;
+        return users.toString();
+    }
 
-        synchronized (LOCK) {
-            StringBuilder sb = new StringBuilder("USERS:");
-            for (ClientHandler c : clients) {
-                if (!c.joined) continue;
-                if (sb.length() > 6) {
-                    sb.append(",");
-                }
-                sb.append(c.nickName).append("=").append(c.isReady ? "1" : "0");
-            }
-            userListMsg = sb.toString();
-            hostMsg = (host != null && host.joined) ? "HOST:" + host.nickName : null;
-        }
+    private String hostMessage() {
+        return host != null && host.joined ? "HOST:" + host.nickName : null;
+    }
 
-        if (hostMsg != null) {
-            sendToClient(target, hostMsg);
-        }
+    private void sendLobbyMessages(ClientHandler target, String hostMsg, String userListMsg) {
+        if (target == null || !target.joined) return;
+        if (hostMsg != null) sendToClient(target, hostMsg);
         sendToClient(target, userListMsg);
     }
 
-    // 모든 접속자에게 현재 플레이어 목록("이름=0/1")과 방장("HOST:이름")을 브로드캐스트
-    public void broadcastUserList() {
-        List<ClientHandler> snapshot;
-        String userListMsg;
-        String hostMsg;
-
+    // 로비 돌아온 사람한테 현재 상태 다시 전송
+    private void sendLobbyStateTo(ClientHandler target) {
+        String users, host;
         synchronized (LOCK) {
-            StringBuilder sb = new StringBuilder("USERS:");
-            for (ClientHandler c : clients) {
-                if (!c.joined) continue;
-                if (sb.length() > 6) {
-                    sb.append(",");
-                }
-                sb.append(c.nickName).append("=").append(c.isReady ? "1" : "0");
-            }
-            userListMsg = sb.toString();
-            hostMsg = (host != null && host.joined) ? "HOST:" + host.nickName : null;
-            snapshot = new ArrayList<>(clients);
+            users = userListMessage();
+            host = hostMessage();
         }
-
-        for (ClientHandler c : snapshot) {
-            if (!c.joined) continue;
-            if (hostMsg != null) {
-                sendToClient(c, hostMsg);
-            }
-            sendToClient(c, userListMsg);
-        }
+        sendLobbyMessages(target, host, users);
     }
 
-    private List<ClientHandler> getJoinedSnapshot() {
-        List<ClientHandler> joinedList = new ArrayList<>();
+    // 방에 있는 사람들한테 목록 갱신
+    public void broadcastUserList() {
+        List<ClientHandler> snapshot;
+        String users, host;
         synchronized (LOCK) {
-            for (ClientHandler c : clients) {
-                if (c.joined) {
-                    joinedList.add(c);
-                }
-            }
+            users = userListMessage();
+            host = hostMessage();
+            snapshot = new ArrayList<>(clients);
         }
-        return joinedList;
+        for (ClientHandler c : snapshot) sendLobbyMessages(c, host, users);
     }
 
     private String findNickById(List<ClientHandler> players, String ownerId, String fallbackWord) {
@@ -222,66 +201,43 @@ public class ServerEx {
         return fallbackWord != null ? fallbackWord : "알 수 없음";
     }
 
+    // 전원 투표했는지 검사하고 1등 계산
     private void checkAndBroadcastVoteProgress() {
-        synchronized(LOCK) {
-        List<ClientHandler> snapshot;
-        int totalVoters = 0;
-        int submittedCount = 0;
-        boolean allVoted = false;
-        int[] counts = null;
-        List<Integer> winners = null;
-
         synchronized (LOCK) {
-            if (!votingInProgress || lastResultBooks.isEmpty()) {
-                return;
-            }
+            if (!votingInProgress || lastResultBooks.isEmpty()) return;
 
-            snapshot = new ArrayList<>();
+            List<ClientHandler> snapshot = new ArrayList<>();
+            int submittedCount = 0;
             for (ClientHandler c : clients) {
-                if (c.joined) {
-                    snapshot.add(c);
-                    totalVoters++;
-                    if (c.voteSubmitted) {
-                        submittedCount++;
-                    }
-                }
+                if (!c.joined) continue;
+                snapshot.add(c);
+                if (c.voteSubmitted) submittedCount++;
             }
 
+            int totalVoters = snapshot.size();
             if (totalVoters == 0) {
-                votingInProgress = false; gameInProgress=false; roster=new ArrayList<>();
-                return;
-            }
-
-            if (submittedCount == totalVoters) {
-                allVoted = true;
                 votingInProgress = false;
                 gameInProgress = false;
-                roster=new ArrayList<>();
+                roster = new ArrayList<>();
+                return;
+            }
 
-                int bookCount = lastResultBooks.size();
-                counts = new int[bookCount];
+            boolean allVoted = submittedCount == totalVoters;
+            int[] counts = new int[lastResultBooks.size()];
+            List<Integer> winners = new ArrayList<>();
+            if (allVoted) {
+                votingInProgress = false;
+                gameInProgress = false;
+                roster = new ArrayList<>();
                 for (ClientHandler c : snapshot) {
-                    for (int vb : c.votedBooks) {
-                        if (vb >= 0 && vb < bookCount) {
-                            counts[vb]++;
-                        }
+                    for (int vote : c.votedBooks) {
+                        if (vote >= 0 && vote < counts.length) counts[vote]++;
                     }
                 }
-
-                int maxVotes = 0;
-                for (int v : counts) {
-                    if (v > maxVotes) {
-                        maxVotes = v;
-                    }
+                int maxVotes = Arrays.stream(counts).max().orElse(0);
+                for (int i = 0; i < counts.length; i++) {
+                    if (maxVotes > 0 && counts[i] == maxVotes) winners.add(i);
                 }
-
-                winners = new ArrayList<>();
-                for (int i = 0; i < bookCount; i++) {
-                    if (maxVotes > 0 && counts[i] == maxVotes) {
-                        winners.add(i);
-                    }
-                }
-
                 for (ClientHandler c : clients) {
                     c.isReady = false;
                     c.readyToSwap = false;
@@ -289,29 +245,23 @@ public class ServerEx {
                     c.voteSubmitted = false;
                 }
             }
-        }
 
-        String statusMsg = "VOTE_STATUS:" + submittedCount + "," + totalVoters;
-        for (ClientHandler c : snapshot) {
-            sendToClient(c, statusMsg);
-        }
+            String status = "VOTE_STATUS:" + submittedCount + "," + totalVoters;
+            for (ClientHandler c : snapshot) sendToClient(c, status);
+            if (!allVoted) return;
 
-        if (allVoted) {
-            SketchMessage resultMsg = new SketchMessage("VOTE_RESULT", null);
-            resultMsg.setWinnerIndices(winners);
-            resultMsg.setVoteCounts(counts);
-
+            SketchMessage result = new SketchMessage("VOTE_RESULT", null);
+            result.setWinnerIndices(winners);
+            result.setVoteCounts(counts);
             pendingReturn.addAll(snapshot);
-            for (ClientHandler c : snapshot) {
-                sendToClient(c, resultMsg);
-            }
+            for (ClientHandler c : snapshot) sendToClient(c, result);
             broadcastUserList();
             broadcastRooms();
             System.out.println("[투표 종료] 1등 인덱스: " + winners + ", 득표수: " + Arrays.toString(counts));
         }
     }
 
-        }
+        // 방장인지, 인원수랑 준비 상태 확인
         private void tryStartGame(ClientHandler requester) {
             List<ClientHandler> snapshot;
             synchronized (LOCK) {
@@ -346,13 +296,11 @@ public class ServerEx {
                 roster = new ArrayList<>(snapshot); round=0; deadline=System.currentTimeMillis()+120000;
             
 
-
             int totalPlayers = snapshot.size();
             System.out.println("[게임 시작] 총 " + totalPlayers + "명 참여 (방장: " + requester.nickName + ")");
 
             for (int i = 0; i < totalPlayers; i++) {
                 ClientHandler c = snapshot.get(i);
-
 
                 c.currentBookOwnerId = c.clientId;
                 c.currentBookPages = new ArrayList<>();
@@ -385,15 +333,14 @@ public class ServerEx {
         }
     }
 
+    // 클라이언트 한 명한테 메시지 보내기
     private static void sendToClient(ClientHandler c, Object obj) {
         if (c == null || c.writer == null || obj == null) {
             return;
         }
         synchronized (c.writer) {
             try {
-                c.writer.writeObject(obj);
-                c.writer.flush();
-                c.writer.reset();
+                NetworkUtils.send(c.writer, obj);
             } catch (IOException e) {
                 System.out.println("[전송 실패] " + c.nickName + " : " + e.getMessage());
                 c.closeQuietly();
@@ -456,6 +403,7 @@ public class ServerEx {
             } catch(EOFException ignored) {} catch(Exception e){e.printStackTrace();}
             finally { synchronized(LOCK){connections.remove(this); leave(this); broadcastRooms();} closeQuietly(); }
         }
+        // 클라이언트에서 온 문자열 명령 처리
         private void handle(String m) {
             if(!joined) {
                 if(!m.startsWith("JOIN:")) return;
@@ -498,16 +446,19 @@ public class ServerEx {
             }
         }
     }
+    // 방 목록 요청하면 현재 방들 보내줌
     private static void sendRooms(ClientHandler c){
         List<RoomInfo> list=new ArrayList<>();
         for(Room r:rooms.values()) list.add(new RoomInfo(r.id,r.name,r.host.nickName,r.clients.size(),r.max,r.busy()));
         SketchMessage m=new SketchMessage("ROOM_LIST",null);m.setRoomList(list);sendToClient(c,m);
     }
     private static void broadcastRooms(){for(ClientHandler c:connections)if(c.joined && c.room==null)sendRooms(c);}
+    // 입장했을 때 방 정보 갱신
     private static void enter(ClientHandler c,Room r){
         c.room=r;c.isReady=false;r.clients.add(c);if(r.host==null)r.host=c;
         sendToClient(c,"ROOM_JOIN_OK:"+r.name);r.broadcastUserList();broadcastRooms();
     }
+    // 방에서 나갔을 때 처리
     private static void leave(ClientHandler c){
         Room r=c.room;if(r==null)return;
         c.room=null;c.isReady=false;r.clients.remove(c);r.pendingReturn.remove(c);

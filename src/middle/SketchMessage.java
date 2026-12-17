@@ -3,6 +3,7 @@ package middle;
 import java.io.Serializable;
 import java.util.List;
 
+// 서버와 클라이언트끼리 주고받는 데이터
 public class SketchMessage implements Serializable {
     private static final long serialVersionUID = 1L;
 
