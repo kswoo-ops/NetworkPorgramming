@@ -1,5 +1,7 @@
 package middle;
 
+import static middle.GameTheme.*;
+
 import javax.swing.*;
 import java.awt.*;
 import java.io.*;
@@ -7,114 +9,175 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 대기실 화면 - B 파트
- * 왼쪽: 플레이어 목록(이름, 나 표시, 대기 중/준비완료)  오른쪽: 준비 n/N, 채팅, 준비 버튼
- * 서버 메시지는 이 화면의 수신 스레드가 읽어서 화면에 반영한다.
- *   USERS:이름=0,이름=1   접속자 목록 (0 대기, 1 준비)
- *   NOTIFY:내용            안내 문구
- *   CHAT:닉네임:내용       채팅
- *   GAME_START(SketchMessage) 게임 시작
- * 서버로 보내는 메시지: PLAYER_READY, PLAYER_UNREADY, CHAT:내용
- */
 public class LobbyScreen extends JFrame {
-    private static final Color READY_COLOR = new Color(190, 240, 210);
-    private static final Color WAIT_COLOR = new Color(235, 230, 250);
+    // 칠판이랑 종이 느낌 색상
+    private static final Color WAIT_COLOR = new Color(245, 226, 204);
+    private static final Color HOST_COLOR = SELECTED_BG;
 
-    private Socket socket;
-    private ObjectOutputStream out;
-    private ObjectInputStream in;
-    private String myName;
+    private final Socket socket;
+    private final ObjectOutputStream out;
+    private final ObjectInputStream in;
+    private final String myName;
+    private final String roomName;
     private boolean isReady = false;
+    private String hostName = null;
+    private List<String> lastNames = new ArrayList<>();
+    private List<Boolean> lastReady = new ArrayList<>();
+    private volatile boolean running = true;
 
-    private JPanel userListPanel = new JPanel();
-    private JLabel readyCountLabel = new JLabel("준비 0/0");
-    private JTextArea chatArea = new JTextArea();
-    private JTextField chatField = new JTextField();
-    private JLabel statusLabel = new JLabel("모두 준비하면 게임을 시작할 수 있어요!");
-    private JButton readyButton = new JButton("준비완료");
+    private final JPanel userListPanel = new JPanel();
+    private final JLabel readyCountLabel = new JLabel("출석 0/0");
+    private final JTextArea chatArea = new JTextArea();
+    private final JTextField chatField = new JTextField();
+    private final JLabel statusLabel = new JLabel("모두 출석하면 수업을 시작할 수 있어요!");
+    private final JButton readyButton = new JButton("출석하기");
 
     public LobbyScreen(Socket socket, ObjectOutputStream out, ObjectInputStream in, String myName) {
+        this(socket, out, in, myName, "교실");
+    }
+
+    public LobbyScreen(Socket socket, ObjectOutputStream out, ObjectInputStream in, String myName, String roomName) {
         this.socket = socket;
         this.out = out;
         this.in = in;
         this.myName = myName;
+        this.roomName = roomName;
 
-        setTitle("갈틱폰 - 대기실 (" + myName + ")");
-        setSize(820, 480);
+        setTitle("마법소녀 - 교실 대기실 (" + myName + ")");
+        setSize(900, 530);
         setLocationRelativeTo(null);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setLayout(new BorderLayout(10, 10));
 
-        add(buildLeftPanel(), BorderLayout.WEST);
-        add(buildRightPanel(), BorderLayout.CENTER);
+        JPanel background = new JPanel(new BorderLayout(16, 12));
+        background.setBackground(BOARD);
+        background.setBorder(BorderFactory.createEmptyBorder(18, 20, 20, 20));
+        setContentPane(background);
+
+        JLabel heading = new JLabel(roomName + "  ·  수업 준비 시간", SwingConstants.CENTER);
+        heading.setFont(new Font("맑은 고딕", Font.BOLD, 23));
+        heading.setForeground(CHALK);
+        JPanel header = new JPanel(new BorderLayout()); header.setOpaque(false);
+        JButton leave = new JButton("방 목록으로"); styleButton(leave);
+        GameAudio.onClick(leave, e -> send("LEAVE_ROOM"));
+        header.add(heading, BorderLayout.CENTER); header.add(leave, BorderLayout.EAST);
+        background.add(header, BorderLayout.NORTH);
+        background.add(buildLeftPanel(), BorderLayout.WEST);
+        background.add(buildRightPanel(), BorderLayout.CENTER);
 
         startReceiveThread();
+        send("LOBBY_SYNC");
     }
 
-    // ----- 화면 구성 -----
+    private static JPanel paperPanel(LayoutManager layout) {
+        JPanel panel = new JPanel(layout);
+        panel.setBackground(PAPER);
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(PAPER_EDGE, 2),
+                BorderFactory.createEmptyBorder(12, 12, 12, 12)));
+        return panel;
+    }
+
+    private static void styleButton(JButton button) {
+        GameTheme.styleLobbyButton(button, 14, 8, false);
+    }
+
+    // 왼쪽 참가자 목록
     private JPanel buildLeftPanel() {
-        JPanel left = new JPanel(new BorderLayout(0, 5));
-        JLabel title = new JLabel("플레이어", JLabel.CENTER);   // 인원 무제한이라 n/N 표시 없음
-        title.setFont(new Font("SansSerif", Font.BOLD, 16));
+        JPanel left = paperPanel(new BorderLayout(0, 12));
+        left.setPreferredSize(new Dimension(280, 0));
+
+        JLabel title = new JLabel("출석부", SwingConstants.CENTER);
+        title.setFont(new Font("맑은 고딕", Font.BOLD, 21));
+        title.setForeground(INK);
+
         userListPanel.setLayout(new BoxLayout(userListPanel, BoxLayout.Y_AXIS));
-        JScrollPane sp = new JScrollPane(userListPanel);
-        sp.setPreferredSize(new Dimension(240, 0));
+        userListPanel.setBackground(PAPER_LIGHT);
+        userListPanel.setBorder(BorderFactory.createEmptyBorder(10, 8, 10, 8));
+
+        JScrollPane scroll = new JScrollPane(userListPanel);
+        scroll.getViewport().setBackground(PAPER_LIGHT);
+        scroll.setBorder(BorderFactory.createLineBorder(PAPER_EDGE));
+
         left.add(title, BorderLayout.NORTH);
-        left.add(sp, BorderLayout.CENTER);
-        left.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 0));
+        left.add(scroll, BorderLayout.CENTER);
         return left;
     }
 
+    // 오른쪽 채팅 및 준비 화면
     private JPanel buildRightPanel() {
-        JPanel right = new JPanel(new BorderLayout(5, 5));
+        JPanel right = paperPanel(new BorderLayout(0, 12));
 
-        // 위: 제목 + 준비 n/N
         JPanel top = new JPanel(new BorderLayout());
-        JLabel title = new JLabel("대기실 채팅");
-        title.setFont(new Font("SansSerif", Font.BOLD, 16));
-        readyCountLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
+        top.setOpaque(false);
+        JLabel title = new JLabel("교실 채팅");
+        title.setFont(new Font("맑은 고딕", Font.BOLD, 20));
+        title.setForeground(INK);
+        readyCountLabel.setFont(new Font("맑은 고딕", Font.BOLD, 15));
+        readyCountLabel.setForeground(BOARD_DARK);
         top.add(title, BorderLayout.WEST);
         top.add(readyCountLabel, BorderLayout.EAST);
 
-        // 가운데: 채팅 영역
         chatArea.setEditable(false);
         chatArea.setLineWrap(true);
-        chatArea.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        chatArea.setWrapStyleWord(true);
+        chatArea.setFont(new Font("맑은 고딕", Font.PLAIN, 14));
+        chatArea.setBackground(PAPER_LIGHT);
+        chatArea.setForeground(INK);
+        chatArea.setMargin(new Insets(12, 12, 12, 12));
+        JScrollPane chatScroll = new JScrollPane(chatArea);
+        chatScroll.setBorder(BorderFactory.createLineBorder(PAPER_EDGE));
 
-        // 채팅 입력
-        JPanel chatInput = new JPanel(new BorderLayout(5, 0));
+        JPanel chatInput = new JPanel(new BorderLayout(7, 0));
+        chatInput.setOpaque(false);
+        chatField.setFont(new Font("맑은 고딕", Font.PLAIN, 14));
+        chatField.setBackground(PAPER_LIGHT);
+        chatField.setForeground(INK);
+        chatField.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(PAPER_EDGE),
+                BorderFactory.createEmptyBorder(8, 8, 8, 8)));
         JButton sendButton = new JButton("전송");
+        styleButton(sendButton);
         chatInput.add(chatField, BorderLayout.CENTER);
         chatInput.add(sendButton, BorderLayout.EAST);
-        sendButton.addActionListener(e -> sendChat());
+        GameAudio.onClick(sendButton, e -> sendChat());
         chatField.addActionListener(e -> sendChat());
 
-        // 아래: 안내 문구 + 준비 버튼
-        JPanel bottom = new JPanel(new BorderLayout(10, 0));
-        readyButton.setFont(new Font("SansSerif", Font.BOLD, 16));
-        readyButton.setPreferredSize(new Dimension(160, 44));
-        readyButton.addActionListener(e -> toggleReady());
+        JPanel center = new JPanel(new BorderLayout(0, 8));
+        center.setOpaque(false);
+        center.add(chatScroll, BorderLayout.CENTER);
+        center.add(chatInput, BorderLayout.SOUTH);
+
+        JPanel bottom = new JPanel(new BorderLayout(8, 0));
+        bottom.setOpaque(false);
+        statusLabel.setFont(new Font("맑은 고딕", Font.PLAIN, 12));
+        statusLabel.setForeground(INK);
+        readyButton.setPreferredSize(new Dimension(150, 44));
+        styleButton(readyButton);
+        GameAudio.onClick(readyButton, e -> onMainButton());
         bottom.add(statusLabel, BorderLayout.CENTER);
         bottom.add(readyButton, BorderLayout.EAST);
-
-        JPanel center = new JPanel(new BorderLayout(0, 5));
-        center.add(new JScrollPane(chatArea), BorderLayout.CENTER);
-        center.add(chatInput, BorderLayout.SOUTH);
 
         right.add(top, BorderLayout.NORTH);
         right.add(center, BorderLayout.CENTER);
         right.add(bottom, BorderLayout.SOUTH);
-        right.setBorder(BorderFactory.createEmptyBorder(10, 0, 10, 10));
         return right;
     }
 
-    // ----- 버튼 동작 -----
+    // 방장이면 게임 시작, 아니면 준비
+    private void onMainButton() {
+        if (isHost()) send("START_GAME");
+        else toggleReady();
+    }
+
+    private boolean isHost() {
+        return myName.equals(hostName);
+    }
+
     private void toggleReady() {
-        // 준비 중이면 취소, 아니면 준비
         send(isReady ? "PLAYER_UNREADY" : "PLAYER_READY");
     }
 
+    // 채팅 입력한 내용 전송
     private void sendChat() {
         String text = chatField.getText().trim();
         if (text.isEmpty()) return;
@@ -124,38 +187,35 @@ public class LobbyScreen extends JFrame {
 
     private void send(Object obj) {
         try {
-            out.writeObject(obj);
-            out.flush();
-            out.reset();
+            NetworkUtils.send(out, obj);
         } catch (IOException e) {
-            statusLabel.setText("서버로 전송하지 못했습니다.");
+            SwingUtilities.invokeLater(() -> statusLabel.setText("서버로 전송하지 못했습니다."));
         }
     }
 
-    // ----- 서버 메시지 수신 (별도 스레드) -----
     private void startReceiveThread() {
-        new Thread(() -> {
-            try {
-                Object obj;
-                while ((obj = in.readObject()) != null) {
-                    handleMessage(obj);
-                }
-            } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> {
-                    JOptionPane.showMessageDialog(this, "서버와의 연결이 끊어졌습니다.");
-                    dispose();
-                    new ConnectScreen().setVisible(true);
-                });
-            }
-        }).start();
+        NetworkUtils.receive(in, () -> running, this::handleMessage, () -> {
+            JOptionPane.showMessageDialog(this, "서버와의 연결이 끊어졌습니다.");
+            dispose();
+            new ConnectScreen().setVisible(true);
+        }, "lobby-receive");
     }
 
-    // 메시지 종류에 따라 화면 반영 (화면 변경은 invokeLater로 화면 스레드에서)
+    // 서버에서 온 메시지에 따라 화면 변경
     private void handleMessage(Object obj) {
         if (obj instanceof String) {
             String line = (String) obj;
-            if (line.startsWith("USERS:")) {
+            if ("ROOM_LEFT".equals(line)) {
+                running = false;
+                SwingUtilities.invokeLater(() -> { dispose(); new RoomListScreen(socket,out,in,myName).setVisible(true); });
+            } else if (line.startsWith("USERS:")) {
                 updateUsers(line.substring(6));
+            } else if (line.startsWith("HOST:")) {
+                String host = line.substring(5);
+                SwingUtilities.invokeLater(() -> {
+                    hostName = host;
+                    refreshLobby();
+                });
             } else if (line.startsWith("NOTIFY:")) {
                 String msg = line.substring(7);
                 SwingUtilities.invokeLater(() -> statusLabel.setText(msg));
@@ -170,14 +230,20 @@ public class LobbyScreen extends JFrame {
                 });
             }
         } else if (obj instanceof SketchMessage) {
-            if ("GAME_START".equals(((SketchMessage) obj).getType())) {
-                SwingUtilities.invokeLater(() ->
-                        JOptionPane.showMessageDialog(this, "게임 시작! (게임 화면은 아직 연결 전입니다)"));
+            SketchMessage msg = (SketchMessage) obj;
+            if ("GAME_START".equals(msg.getType())) {
+                running = false;
+                SwingUtilities.invokeLater(() -> {
+                    dispose();
+                    ClientEx gameScreen = new ClientEx(socket, out, in, myName, roomName);
+                    gameScreen.handleGameStart(msg);
+                    gameScreen.setVisible(true);
+                });
             }
         }
     }
 
-    // "준모=0,동석=1" 형태를 읽어 왼쪽 목록과 준비 n/N을 갱신
+    // 유저 이름이랑 준비 여부 분리해서 저장
     private void updateUsers(String body) {
         List<String> names = new ArrayList<>();
         List<Boolean> ready = new ArrayList<>();
@@ -190,35 +256,64 @@ public class LobbyScreen extends JFrame {
             }
         }
         SwingUtilities.invokeLater(() -> {
-            userListPanel.removeAll();
-            int readyCount = 0;
-            boolean me = false;
-            for (int i = 0; i < names.size(); i++) {
-                boolean r = ready.get(i);
-                if (r) readyCount++;
-                if (names.get(i).equals(myName)) { me = true; isReady = r; }
-                userListPanel.add(makeUserRow(names.get(i), r));
-                userListPanel.add(Box.createVerticalStrut(6));
-            }
-            if (me) {
-                readyButton.setText(isReady ? "준비 취소" : "준비완료");
-                statusLabel.setText(isReady ? "준비완료! 다른 플레이어를 기다리는 중이에요."
-                                            : "모두 준비하면 게임을 시작할 수 있어요!");
-            }
-            readyCountLabel.setText("준비 " + readyCount + "/" + names.size());
-            userListPanel.revalidate();
-            userListPanel.repaint();
+            lastNames = names;
+            lastReady = ready;
+            refreshLobby();
         });
     }
 
-    private JPanel makeUserRow(String name, boolean ready) {
+    // 방장, 준비한 사람 표시 갱신
+    private void refreshLobby() {
+        userListPanel.removeAll();
+        int totalCount = lastNames.size();
+        int readyCount = 0;
+        boolean me = false;
+        for (int i = 0; i < lastNames.size(); i++) {
+            String name = lastNames.get(i);
+            boolean ready = lastReady.get(i);
+            boolean host = name.equals(hostName);
+            if (ready) {
+                readyCount++;
+            }
+            if (name.equals(myName)) {
+                me = true;
+                isReady = ready;
+            }
+            userListPanel.add(makeUserRow(name, ready, host));
+            userListPanel.add(Box.createVerticalStrut(7));
+        }
+        if (me) {
+            if (isHost()) {
+                readyButton.setText("수업 시작");
+                statusLabel.setText("다른 학생이 모두 출석하면 수업을 시작할 수 있어요!");
+            } else {
+                readyButton.setText(isReady ? "출석 취소" : "출석하기");
+                statusLabel.setText(isReady ? "출석 완료! 방장이 시작하기를 기다리는 중이에요."
+                                            : "출석 버튼을 누르면 수업을 시작할 수 있어요!");
+            }
+        }
+        readyCountLabel.setText("출석 " + readyCount + "/" + totalCount);
+        userListPanel.revalidate();
+        userListPanel.repaint();
+    }
+
+    // 참가자 한 명 표시할 행
+    private JPanel makeUserRow(String name, boolean ready, boolean host) {
         JPanel row = new JPanel(new BorderLayout(8, 0));
-        row.setBackground(ready ? READY_COLOR : WAIT_COLOR);
-        row.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
-        JLabel nameLabel = new JLabel(name + (name.equals(myName) ? "  (나)" : ""));
-        nameLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
-        JLabel stateLabel = new JLabel(ready ? "준비완료" : "대기 중");
+        row.setBackground(host ? HOST_COLOR : ready ? READY_COLOR : WAIT_COLOR);
+        row.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(PAPER_EDGE),
+                BorderFactory.createEmptyBorder(10, 10, 10, 10)));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 48));
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel nameLabel = new JLabel(name + (name.equals(myName) ? " (나)" : ""));
+        nameLabel.setForeground(INK);
+        nameLabel.setFont(new Font("맑은 고딕", Font.BOLD, 13));
+        JLabel stateLabel = new JLabel(host ? "방장" : ready ? "출석" : "결석");
+        stateLabel.setForeground(host ? new Color(116, 75, 24) : ready ? new Color(36, 110, 59) : new Color(162, 72, 57));
+        stateLabel.setFont(new Font("맑은 고딕", Font.BOLD, 12));
+
         row.add(nameLabel, BorderLayout.CENTER);
         row.add(stateLabel, BorderLayout.EAST);
         return row;
